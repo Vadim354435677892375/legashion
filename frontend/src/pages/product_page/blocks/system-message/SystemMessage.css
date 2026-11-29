@@ -426,3 +426,133 @@
   background: #bdbdbd;
   color: #1a1a1a;
 }
+/* ---------- Подбор размера по росту и весу ---------- */
+.sizepicker-find {
+  align-self: center;
+  padding: 10px 20px;
+  border: 2px solid #0a1f6b;
+  border-radius: 4px;
+  background: linear-gradient(to bottom, #3a76e0, #1454cf);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  font-family: var(--font-main);
+  font-size: 14px;
+  color: #fff;
+  cursor: pointer;
+}
+
+.sizepicker-find:active {
+  transform: scale(0.97);
+}
+
+.sizepicker-find:focus-visible,
+.sizefinder-submit:focus-visible,
+.sizefinder-pick:focus-visible {
+  outline: 2px dotted #0a1f6b;
+  outline-offset: 2px;
+}
+
+.sizefinder {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sizefinder-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.sizefinder-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-main);
+  font-size: 12px;
+  color: #1a1a1a;
+}
+
+.sizefinder-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 2px solid #0a0a0a;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.25);
+  font-family: var(--font-main);
+  /* 16px — чтобы iOS не приближал страницу при фокусе на поле */
+  font-size: 16px;
+  color: #1a1a1a;
+}
+
+.sizefinder-field input:focus-visible {
+  outline: 2px dotted #0a1f6b;
+  outline-offset: 2px;
+}
+
+.sizefinder-error {
+  margin: 0;
+  font-family: var(--font-main);
+  font-size: 13px;
+  color: #a00000;
+}
+
+.sizefinder-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid #0a0a0a;
+  background: #efefef;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.2);
+  font-family: var(--font-main);
+  font-size: 14px;
+  text-align: center;
+  color: #1a1a1a;
+}
+
+.sizefinder-result p {
+  margin: 0;
+}
+
+.sizefinder-result b {
+  font-size: 20px;
+}
+
+.sizefinder-note {
+  font-size: 12px;
+}
+
+.sizefinder-pick,
+.sizefinder-submit {
+  align-self: center;
+  padding: 10px 28px;
+  border: 2px solid #0a1f6b;
+  border-radius: 4px;
+  background: linear-gradient(to bottom, #3a76e0, #1454cf);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  font-family: var(--font-main);
+  font-size: 14px;
+  color: #fff;
+  cursor: pointer;
+}
+
+.sizefinder-hint {
+  margin: 0;
+  font-family: var(--font-main);
+  font-size: 11px;
+  text-align: center;
+  color: #444;
+}
+
+@media (max-width: 480px) {
+  .sizepicker-find,
+  .sizefinder-pick,
+  .sizefinder-submit {
+    width: 100%;
+    padding: 14px;
+    font-size: 15px;
+  }
+}

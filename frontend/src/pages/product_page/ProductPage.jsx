@@ -125,6 +125,7 @@ export default function ProductPage() {
             oldPrice={product?.discountPercent ? product.price : null}
             sizes={product?.sizes ?? []}
             stock={product?.stock ?? {}}
+            sizeChart={product?.sizeChart ?? {}}
             quantity={product?.quantity ?? null}
             cartQty={(size) => cartItems.find((i) => i.id === `${product?.id}-${size}`)?.qty ?? 0}
             onAddToCart={handleAddToCart}
