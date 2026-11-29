@@ -8,7 +8,7 @@ import './SystemMessage.css';
 // показываем своё окно с крупными кнопками-плитками — удобно нажимать пальцем.
 // Рендерится через портал в <body>, чтобы `overflow: hidden` родителя его не обрезал.
 // sizes — размеры конкретного товара (product.sizes с бэкенда), а не фиксированный список.
-// stock — { S: 3, M: 0 }: под каждой плиткой пишем, сколько штук осталось; размер с 0 недоступен.
+// stock — { S: 3, M: 0 }: размер с 0 остатком недоступен (серая плитка).
 function SizePicker({ sizes, stock, value, onSelect, onClose }) {
   const activeRef = useRef(null);
 
@@ -61,7 +61,6 @@ function SizePicker({ sizes, stock, value, onSelect, onClose }) {
                   onClick={() => onSelect(s)}
                 >
                   <span className="sizepicker-tile-size">{s}</span>
-                  <span className="sizepicker-tile-left">{left === 0 ? 'нет' : `${left} шт.`}</span>
                 </button>
               );
             })}
