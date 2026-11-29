@@ -4,6 +4,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { HAS_SHIPPING_DATA } from '../lib/shipping.js';
 import { serializeStock } from '../lib/stock.js';
+import { serializeSizeChart } from '../lib/sizeChart.js';
 
 export const productsRouter = Router();
 
@@ -11,6 +12,7 @@ const productInclude = {
   images: { orderBy: { position: 'asc' } },
   collections: { include: { collection: true } },
   stock: true,
+  sizeChart: true,
 };
 
 // Публичный ответ собирается явным списком полей (whitelist): вес и габариты товара
@@ -25,6 +27,8 @@ function serializeProduct(product) {
     sizes: product.sizes,
     // остаток для показа покупателю: stock — по размерам, quantity — для товара без размеров
     ...serializeStock(product),
+    // диапазоны роста/веса по размерам — для кнопки «подобрать размер» на карточке
+    sizeChart: serializeSizeChart(product),
     images: product.images.map((img) => img.url),
     collections: product.collections.map((pc) => pc.collection.slug),
   };

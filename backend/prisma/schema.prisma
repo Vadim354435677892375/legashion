@@ -109,6 +109,7 @@ model Product {
   collections     ProductCollection[]
   orderItems      OrderItem[]
   stock           ProductStock[]
+  sizeChart       ProductSizeChart[]
 }
 
 // Остаток товара по размерам. size = '' (пустая строка) — товар без размеров (аксессуары):
@@ -120,6 +121,23 @@ model ProductStock {
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
   size      String // 'S' | 'M' | ... | '' (без размера)
   quantity  Int     @default(0)
+
+  @@unique([productId, size])
+}
+
+// Таблица размеров товара для подбора по росту и весу: диапазоны, в которые «попадает» размер.
+// Вводится в админке (карточка товара → «Размеры»). Нет строки для размера — он в подборе
+// не участвует; нет ни одной строки — кнопка «подобрать размер» на карточке не показывается.
+// Рост — в сантиметрах, вес — в килограммах (целые числа).
+model ProductSizeChart {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size      String // 'XS' | 'S' | 'M' | ...
+  heightMin Int
+  heightMax Int
+  weightMin Int
+  weightMax Int
 
   @@unique([productId, size])
 }
