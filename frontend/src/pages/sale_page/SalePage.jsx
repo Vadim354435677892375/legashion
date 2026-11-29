@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import './SalePage.css';
 import CartButton from '../../components/CartButton';
 import ProductCard from '../../components/ProductCard';
+import ProductRack from '../../components/ProductRack';
 import { useProducts } from '../../hooks/useProducts';
 import { getDiscountedPrice } from '../../utils/pricing';
 
@@ -29,6 +30,8 @@ export default function SalePage() {
       </header>
 
       {error && <p className="sale-error">Не удалось загрузить товары</p>}
+
+      {!loading && !error && <ProductRack products={products} />}
 
       {!loading && !error && (
         <div className="sale-grid">

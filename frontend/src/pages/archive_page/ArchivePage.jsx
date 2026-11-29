@@ -6,6 +6,7 @@ import CartButton from '../../components/CartButton';
 import { useProducts } from '../../hooks/useProducts';
 import { useSiteMedia } from '../../hooks/useSiteMedia';
 import ProductCard from '../../components/ProductCard';
+import ProductRack from '../../components/ProductRack';
 import FadeBg from '../../components/FadeBg';
 
 // Страница коллекции «Archive» — отдельная страница в файловой системе,
@@ -98,6 +99,8 @@ export default function ArchivePage() {
       <BannerCarousel />
 
       {error && <p className="archive-error">Не удалось загрузить товары</p>}
+
+      {!loading && !error && <ProductRack products={products} />}
 
       {!loading && !error && (
         <div className="archive-grid">

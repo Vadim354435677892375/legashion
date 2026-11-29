@@ -4,6 +4,7 @@ import CartButton from '../../components/CartButton';
 import { useProducts } from '../../hooks/useProducts';
 import { useSiteMedia } from '../../hooks/useSiteMedia';
 import ProductCard from '../../components/ProductCard';
+import ProductRack from '../../components/ProductRack';
 import FadeBg from '../../components/FadeBg';
 
 // Страница «Футболки» — отдельная страница в файловой системе, по аналогии
@@ -26,6 +27,8 @@ export default function TshirtsPage() {
       <FadeBg src={heroImage} className="tshirts-hero" />
 
       {error && <p className="tshirts-error">Не удалось загрузить товары</p>}
+
+      {!loading && !error && <ProductRack products={products} />}
 
       {!loading && !error && (
         <div className="tshirts-grid">
