@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatPrice, getDiscountedPrice } from '../utils/pricing';
 
 // «Стойка с вешалками» — витрина товаров коллекции.
-// Все товары висят в ряд на перекладине, повёрнутые ребром (узкими полосками). По очереди
-// один из них «разворачивается» лицом к зрителю: его слот растёт, соседи раздвигаются и
-// сжимаются, а прежний активный снова становится ребром. Крутится сам, пока на него не
-// навели мышь / не коснулись; по клику на узкую полоску товар выходит вперёд, по клику на
-// развёрнутый — открывается карточка товара.
+// Все вещи висят на перекладине в ряд, повёрнутые боком (видны узкой полоской). Наводишь
+// курсор на вещь — она поворачивается лицом к зрителю и выдвигается вперёд: её слот
+// растёт, соседи раздвигаются и остаются висеть боком. Клик по развёрнутой вещи открывает
+// карточку товара. На телефоне (где нет наведения) вещь выдвигается по касанию, а стойка
+// ещё и сама листает вещи, пока с ней не взаимодействуют.
 //
-// Как устроена анимация: у каждого слота .rk-item есть left/width в пикселях, внутри лежит
-// «карточка» .rk-card постоянной ширины (как у активного товара), сжатая через scaleX
-// ровно до ширины слота. И ширина слота, и scaleX меняются с одной длительностью и одним
-// easing, поэтому карточка всё время в точности заполняет слот — выглядит как поворот ребром.
-// Все размеры считаем в JS (computeLayout) по измеренной ширине блока.
+// Как устроена анимация. Для каждой вещи считаем слот (x, w) на перекладине. Карточка с
+// фото в слоте — плоская картинка постоянной ширины A (как у развёрнутой вещи), которую мы
+// поворачиваем вокруг вертикальной оси (rotateY) в перспективе. Угол выбираем так, чтобы
+// проекция ровно заполняла слот: cos(угол) = ширина слота / A. Поэтому слот и поворот
+// анимируем вместе, покадрово (requestAnimationFrame): у обычной CSS-анимации угол и
+// ширина менялись бы по-разному и вещи наезжали бы друг на друга.
 //
 // Стили вставляются в <head> один раз при загрузке модуля — так же, как у ProductCard.
 
@@ -27,43 +28,36 @@ const CSS = `
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Сцена */
 .rk-stage {
   position: relative;
   width: 100%;
 }
 
-/* Перекладина */
+/* Перекладина — тонкая металлическая труба */
 .rk-rail {
   position: absolute;
-  top: 6px;
+  top: 5px;
   left: 0;
   right: 0;
-  height: 7px;
-  border-radius: 4px;
-  background: linear-gradient(to bottom, #f6f6f6 0%, #b9b9b9 45%, #7d7d7d 100%);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-.rk-rail::before,
-.rk-rail::after {
-  content: '';
-  position: absolute;
-  top: -3px;
-  width: 7px;
-  height: 13px;
+  height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, #e4e4e4, #8a8a8a);
+  background: linear-gradient(to bottom, #fafafa 0%, #bdbdbd 50%, #8c8c8c 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .rk-rail::before {
-  left: -2px;
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -3px;
+  width: 6px;
+  height: 8px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #eee, #8c8c8c);
 }
 
-.rk-rail::after {
-  right: -2px;
-}
-
-/* Слот одного товара: двигается и меняет ширину по перекладине */
+/* Слот одной вещи: положение и ширину задаёт JS */
 .rk-item {
   position: absolute;
   top: 0;
@@ -75,92 +69,69 @@ const CSS = `
   color: inherit;
   cursor: pointer;
   text-decoration: none;
-  transform-origin: 50% 8px;
-  transition: left 0.7s cubic-bezier(0.65, 0, 0.35, 1),
-    width 0.7s cubic-bezier(0.65, 0, 0.35, 1);
+  /* перспектива у каждой вещи своя и симметричная — боковые вещи слева и справа выглядят одинаково */
+  perspective: 900px;
+  perspective-origin: 50% 25%;
+  outline: none;
 }
 
-.rk-item:focus-visible {
-  outline: 2px dotted #0a1f6b;
-  outline-offset: 2px;
+.rk-item:focus-visible .rk-hook {
+  border-color: #0a1f6b;
+  box-shadow: 0 0 0 2px rgba(10, 31, 107, 0.35);
 }
 
-/* После разворота вешалка слегка покачивается */
-.rk-item.is-active {
-  animation: rk-swing 1.1s ease-out 0.35s;
-}
-
-@keyframes rk-swing {
-  0% { transform: rotate(0deg); }
-  25% { transform: rotate(2.2deg); }
-  55% { transform: rotate(-1.4deg); }
-  80% { transform: rotate(0.6deg); }
-  100% { transform: rotate(0deg); }
-}
-
-/* Крючок и плечики вешалки */
+/* Крючок вешалки на перекладине и её плечики */
 .rk-hook {
   position: absolute;
-  top: 2px;
+  top: 1px;
   left: 50%;
-  width: 9px;
+  width: 7px;
   height: 9px;
-  margin-left: -4.5px;
-  border: 2px solid #6e6e6e;
+  margin-left: -3.5px;
+  border: 2px solid #5a5a5a;
   border-bottom-color: transparent;
   border-radius: 50%;
+  pointer-events: none;
 }
 
-.rk-bar {
+.rk-wire {
   position: absolute;
-  top: 14px;
+  top: 9px;
   left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: 2px;
-  background: #6e6e6e;
+  width: 100%;
+  height: 11px;
+  overflow: visible;
+  pointer-events: none;
 }
 
-/* Карточка товара: ширина всегда как у развёрнутого, до ширины слота сжимается scaleX */
+/* Вещь: фото без рамки и подложки, как на витрине; поворачивается вокруг вертикальной оси */
 .rk-card {
   position: absolute;
   top: 18px;
   bottom: 0;
-  left: 50%;
-  border: 2px solid #6b6b6b;
-  border-radius: 2px;
-  background-color: #c7c7c7;
-  background-size: cover;
-  background-position: center;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  left: 0;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-position: center top;
   transform-origin: 50% 0;
-  filter: brightness(0.7);
-  transition: transform 0.7s cubic-bezier(0.65, 0, 0.35, 1), filter 0.7s ease;
-}
-
-.rk-item.is-active .rk-card {
-  filter: none;
-}
-
-.rk-item:not(.is-active):hover .rk-card {
-  filter: brightness(0.9);
+  will-change: transform, filter;
 }
 
 .rk-caption {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   gap: 2px;
-  margin-top: 12px;
-  min-height: 38px;
+  margin-top: 10px;
+  min-height: 34px;
   font-family: var(--font-main);
-  text-align: center;
-  color: #1a1a1a;
+  text-align: right;
+  color: #3a3a3a;
   text-decoration: none;
 }
 
 .rk-caption-name {
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: 0.02em;
   line-height: 1.5;
 }
@@ -169,7 +140,7 @@ const CSS = `
   display: flex;
   gap: 8px;
   align-items: baseline;
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: 0.02em;
 }
 
@@ -183,22 +154,6 @@ const CSS = `
   font-weight: 700;
 }
 
-/* Без анимации: при изменении размера окна и если в системе включено «уменьшить движение» */
-.rk-stage.is-instant .rk-item,
-.rk-stage.is-instant .rk-card {
-  transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rk-item,
-  .rk-card {
-    transition: none;
-  }
-  .rk-item.is-active {
-    animation: none;
-  }
-}
-
 /* Те же ширины, что у сеток товаров на страницах коллекций */
 @media (max-width: 1024px) {
   .rk { max-width: 520px; }
@@ -210,8 +165,6 @@ const CSS = `
 
 @media (max-width: 480px) {
   .rk { max-width: 100%; }
-  .rk-caption-name,
-  .rk-caption-price { font-size: 11px; }
 }
 `;
 
@@ -222,80 +175,161 @@ if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) {
   document.head.appendChild(styleTag);
 }
 
-// Как часто вешалки сменяют друг друга, мс (сама смена занимает ~0.7 с).
-const AUTOPLAY_MS = 2600;
-// Сколько после ручного выбора автопрокрутка не трогает стойку, мс.
+// Сколько длится выдвижение / поворот вещи, мс.
+const MOVE_MS = 650;
+// Задержка перед выдвижением по наведению, мс: чтобы вещи не дёргались, если мышь просто
+// пролетает над стойкой.
+const HOVER_INTENT_MS = 60;
+// Как часто сменяют друг друга вещи на устройствах без наведения (телефоны), мс.
+const AUTOPLAY_MS = 2800;
+// Сколько после касания автопрокрутка не трогает стойку, мс.
 const PAUSE_AFTER_TOUCH_MS = 7000;
-// Ширина «ребра» одного товара не больше этого значения, px — чтобы при 3–4 товарах не разъезжались.
-const MAX_NARROW_PX = 44;
-// Высота зоны над карточкой (перекладина, крючок, плечики), px — совпадает с .rk-card { top }.
-const HANGER_PX = 18;
+// Ширина боковой вещи не больше такой доли от развёрнутой — чтобы при 3–4 вещах не разъезжались.
+const MAX_NARROW_RATIO = 0.4;
+// Боковая вещь занимает только эту долю своего слота (остальное — просвет между вешалками).
+const SIDE_FILL = 0.8;
+// Насколько развёрнутая вещь выдвигается к зрителю (px по оси Z).
+const LIFT_PX = 50;
 
-// Размеры по ширине блока (width) и числу товаров: высота карточки, ширина развёрнутого товара
-// и узкого, отступ слева, чтобы группа стояла по центру перекладины.
+// Размеры по ширине блока (width) и числу вещей: высота, ширина развёрнутой вещи и боковой,
+// отступ слева, чтобы группа стояла по центру перекладины.
 function computeLayout(width, count) {
   const height = Math.round(Math.min(340, Math.max(200, width * 0.62)));
   const activeW = Math.round(Math.min(height * 0.8, width * 0.6));
-  const narrow = count > 1 ? Math.min(MAX_NARROW_PX, (width - activeW) / (count - 1)) : 0;
+  const narrow =
+    count > 1 ? Math.min(activeW * MAX_NARROW_RATIO, (width - activeW) / (count - 1)) : 0;
   const total = activeW + narrow * (count - 1);
   return { height, activeW, narrow, startX: (width - total) / 2 };
 }
 
-// Позиция и ширина слота i, когда развёрнут товар с индексом active.
+// Позиция и ширина слота index, когда развёрнута вещь с индексом active.
 function slotRect(layout, index, active) {
   const { activeW, narrow, startX } = layout;
-  const isActive = index === active;
-  const x = startX + index * narrow + (index > active ? activeW - narrow : 0);
-  return { x, w: isActive ? activeW : narrow, isActive };
+  return {
+    x: startX + index * narrow + (index > active ? activeW - narrow : 0),
+    w: index === active ? activeW : narrow,
+  };
 }
+
+const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
 
 /**
  * @param {Array} products — товары коллекции из API (id, name, price, discountPercent, images)
  */
 export default function ProductRack({ products = [] }) {
   const count = products.length;
-  const hasRack = count > 1; // блок отрисовывается только для 2+ товаров — от этого зависят эффекты
+  const hasRack = count > 1; // блок отрисовывается только для 2+ вещей — от этого зависят эффекты
   const [active, setActive] = useState(0);
   const [width, setWidth] = useState(0);
-  const [instant, setInstant] = useState(false);
 
   const rootRef = useRef(null);
   const stageRef = useRef(null);
-  const hoverRef = useRef(false);
+  const itemEls = useRef([]);
+  const cardEls = useRef([]);
+  const wireEls = useRef([]);
+  const slotsRef = useRef([]); // текущие (анимируемые) {x, w} каждого слота
+  const layoutRef = useRef(computeLayout(0, count));
+  const rafRef = useRef(0);
+  const prevWidthRef = useRef(0);
+  const currentRef = useRef(0);
+  const hoverTimerRef = useRef(0);
   const visibleRef = useRef(true);
   const lastTouchRef = useRef(0);
-  const instantTimerRef = useRef(null);
 
   const reduceMotion =
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Есть ли у устройства мышь с наведением. Без неё (телефон) вещи листаются сами.
+  const canHover =
+    typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-  // Ширина блока: от неё зависят все размеры. При изменении окна на миг отключаем transition,
-  // чтобы слоты не «плыли» за размером окна.
+  const current = Math.min(active, Math.max(count - 1, 0));
+  currentRef.current = current;
+  const layout = computeLayout(width, count);
+  layoutRef.current = layout;
+
+  // Ширина блока: от неё зависят все размеры.
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return undefined;
-    const measure = (animate) => {
-      const next = Math.round(el.getBoundingClientRect().width);
-      setWidth((prev) => {
-        if (prev !== next && animate) {
-          setInstant(true);
-          clearTimeout(instantTimerRef.current);
-          instantTimerRef.current = setTimeout(() => setInstant(false), 120);
-        }
-        return next;
-      });
-    };
-    measure(false);
+    const measure = () => setWidth(Math.round(el.getBoundingClientRect().width));
+    measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => measure(true));
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => {
-      observer.disconnect();
-      clearTimeout(instantTimerRef.current);
-    };
+    return () => observer.disconnect();
   }, [hasRack]);
 
-  // Стойку листаем, только пока она на экране (иначе анимация крутится впустую).
+  // Рисуем все вещи по текущим slotsRef: положение слота, поворот, затемнение, подъём.
+  const paintAll = () => {
+    const { activeW, narrow } = layoutRef.current;
+    const span = Math.max(1, activeW - narrow);
+    slotsRef.current.forEach((slot, i) => {
+      const item = itemEls.current[i];
+      const card = cardEls.current[i];
+      if (!item || !card || !slot) return;
+
+      // q: 0 — вещь висит боком, 1 — развёрнута лицом
+      const q = Math.min(1, Math.max(0, (slot.w - narrow) / span));
+      // Боковая вещь занимает не весь слот, а SIDE_FILL от него — между вешалками просвет
+      const fill = SIDE_FILL + (1 - SIDE_FILL) * q;
+      const projected = slot.w * fill;
+      const angle = (Math.acos(Math.min(1, projected / activeW)) * 180) / Math.PI;
+
+      item.style.left = `${slot.x}px`;
+      item.style.width = `${slot.w}px`;
+      // Развёрнутая вещь поверх соседей: чем шире слот, тем выше
+      item.style.zIndex = String(Math.round(slot.w));
+
+      card.style.width = `${activeW}px`;
+      card.style.left = `${(slot.w - activeW) / 2}px`;
+      card.style.transform = `translateZ(${(q * LIFT_PX).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
+      const dark = (0.86 + 0.14 * q).toFixed(3);
+      card.style.filter =
+        q > 0.02
+          ? `brightness(${dark}) drop-shadow(0 ${(10 * q).toFixed(1)}px ${(12 * q).toFixed(1)}px rgba(0,0,0,${(0.3 * q).toFixed(2)}))`
+          : `brightness(${dark})`;
+
+      // Плечики вешалки — уже самой вещи, по центру слота
+      const wire = wireEls.current[i];
+      if (wire) {
+        const hangerW = projected * 0.5;
+        wire.style.left = `${(slot.w - hangerW) / 2}px`;
+        wire.style.width = `${hangerW}px`;
+      }
+    });
+  };
+
+  // Двигаем слоты к новым целям: плавно, а при первом показе / смене размера окна — сразу.
+  useLayoutEffect(() => {
+    if (!hasRack || width === 0) return undefined;
+    const targets = Array.from({ length: count }, (_, i) => slotRect(layoutRef.current, i, current));
+    const resized = prevWidthRef.current !== width;
+    prevWidthRef.current = width;
+    cancelAnimationFrame(rafRef.current);
+
+    if (resized || reduceMotion || slotsRef.current.length !== targets.length) {
+      slotsRef.current = targets;
+      paintAll();
+      return undefined;
+    }
+
+    const from = slotsRef.current.map((s) => ({ ...s }));
+    const startedAt = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - startedAt) / MOVE_MS);
+      const e = easeInOut(p);
+      slotsRef.current = targets.map((t, i) => ({
+        x: from[i].x + (t.x - from[i].x) * e,
+        w: from[i].w + (t.w - from[i].w) * e,
+      }));
+      paintAll();
+      if (p < 1) rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [hasRack, width, count, current, reduceMotion]);
+
+  // На экране ли стойка (за кадром автопрокрутка не нужна).
   useEffect(() => {
     const el = rootRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return undefined;
@@ -306,23 +340,22 @@ export default function ProductRack({ products = [] }) {
     return () => observer.disconnect();
   }, [hasRack]);
 
-  // Автопрокрутка по кругу. Стоит на паузе: при наведении мыши, после ручного выбора,
-  // когда вкладка в фоне и при «уменьшить движение» в системе.
+  // Автопрокрутка — только там, где нет наведения (телефоны). Пауза после касания.
   useEffect(() => {
-    if (count < 2 || reduceMotion) return undefined;
+    if (!hasRack || canHover || reduceMotion) return undefined;
     const id = setInterval(() => {
-      if (hoverRef.current || !visibleRef.current || document.hidden) return;
+      if (!visibleRef.current || document.hidden) return;
       if (Date.now() - lastTouchRef.current < PAUSE_AFTER_TOUCH_MS) return;
       setActive((a) => (a + 1) % count);
     }, AUTOPLAY_MS);
     return () => clearInterval(id);
-  }, [count, reduceMotion]);
+  }, [hasRack, count, canHover, reduceMotion]);
 
-  // Из одного товара стойки не получится — для него обычной карточки в сетке достаточно.
-  if (count < 2) return null;
+  useEffect(() => () => clearTimeout(hoverTimerRef.current), []);
 
-  const current = Math.min(active, count - 1);
-  const layout = computeLayout(width, count);
+  // Из одной вещи стойки не получится — для неё обычной карточки в сетке достаточно.
+  if (!hasRack) return null;
+
   const activeProduct = products[current];
   const activePrice = getDiscountedPrice(activeProduct.price, activeProduct.discountPercent ?? 0);
   const hasDiscount = (activeProduct.discountPercent ?? 0) > 0;
@@ -333,69 +366,65 @@ export default function ProductRack({ products = [] }) {
   };
 
   return (
-    <section
-      ref={rootRef}
-      className="rk"
-      aria-label="Витрина коллекции"
-      onMouseEnter={() => {
-        hoverRef.current = true;
-      }}
-      onMouseLeave={() => {
-        hoverRef.current = false;
-      }}
-      onPointerDown={() => {
-        lastTouchRef.current = Date.now();
-      }}
-    >
-      <div
-        ref={stageRef}
-        className={`rk-stage${instant || reduceMotion ? ' is-instant' : ''}`}
-        style={{ height: layout.height + HANGER_PX }}
-      >
+    <section ref={rootRef} className="rk" aria-label="Витрина коллекции">
+      <div ref={stageRef} className="rk-stage" style={{ height: layout.height + 18 }}>
         <div className="rk-rail" aria-hidden="true" />
 
         {width > 0 &&
           products.map((product, index) => {
-            const { x, w, isActive } = slotRect(layout, index, current);
             const image = product.images?.[0];
-            const slotStyle = { left: x, width: w };
-            const inner = (
-              <>
-                <span className="rk-hook" aria-hidden="true" />
-                <span className="rk-bar" aria-hidden="true" />
-                <span
-                  className="rk-card"
-                  style={{
-                    width: layout.activeW,
-                    transform: `translateX(-50%) scaleX(${w / layout.activeW})`,
-                    backgroundImage: image ? `url(${image})` : undefined,
-                  }}
-                />
-              </>
-            );
-
-            // Развёрнутый товар — ссылка на карточку, узкие — кнопки «выдвинуть вперёд»
-            return isActive ? (
+            return (
               <Link
                 key={product.id}
-                className="rk-item is-active"
-                style={slotStyle}
+                ref={(el) => {
+                  itemEls.current[index] = el;
+                }}
+                className="rk-item"
                 to={`/product/${product.id}`}
                 aria-label={product.name}
+                onPointerEnter={(e) => {
+                  // Мышь: вещь выдвигается по наведению (с небольшой задержкой)
+                  if (e.pointerType !== 'mouse') return;
+                  clearTimeout(hoverTimerRef.current);
+                  hoverTimerRef.current = setTimeout(() => pick(index), HOVER_INTENT_MS);
+                }}
+                onPointerLeave={() => clearTimeout(hoverTimerRef.current)}
+                onFocus={() => pick(index)}
+                onClick={(e) => {
+                  // Касание по боковой вещи только выдвигает её, открывается она вторым касанием
+                  if (index !== currentRef.current) {
+                    e.preventDefault();
+                    pick(index);
+                  }
+                }}
               >
-                {inner}
+                <span className="rk-hook" aria-hidden="true" />
+                <svg
+                  ref={(el) => {
+                    wireEls.current[index] = el;
+                  }}
+                  className="rk-wire"
+                  viewBox="0 0 100 11"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <polyline
+                    points="0,11 50,1 100,11"
+                    fill="none"
+                    stroke="#3d3d3d"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+                <span
+                  ref={(el) => {
+                    cardEls.current[index] = el;
+                  }}
+                  className="rk-card"
+                  style={{ backgroundImage: image ? `url(${image})` : undefined }}
+                />
               </Link>
-            ) : (
-              <button
-                key={product.id}
-                type="button"
-                className="rk-item"
-                style={slotStyle}
-                aria-label={`Показать: ${product.name}`}
-                onClick={() => pick(index)}
-              >
-                {inner}
-              </button>
             );
           })}
       </div>
