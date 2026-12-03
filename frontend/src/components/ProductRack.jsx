@@ -23,7 +23,7 @@ const STYLE_ID = 'product-rack-styles';
 const CSS = `
 .rk {
   width: 100%;
-  max-width: 620px;
+  max-width: 1000px;
   margin: 24px auto 0;
   -webkit-tap-highlight-color: transparent;
 }
@@ -120,14 +120,37 @@ const CSS = `
 .rk-caption {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 2px;
-  margin-top: 10px;
+  margin: 12px auto 0;
   min-height: 34px;
   font-family: var(--font-main);
-  text-align: right;
+  text-align: center;
   color: #3a3a3a;
   text-decoration: none;
+}
+
+/* Кнопка под подписью, как «SEE AVAILABILITY» в ролике */
+.rk-cta {
+  display: block;
+  width: fit-content;
+  margin: 14px auto 0;
+  padding: 7px 18px;
+  border: 1px solid #1a1a1a;
+  border-radius: 999px;
+  font-family: var(--font-main);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #1a1a1a;
+  transition: background 0.2s, color 0.2s;
+}
+
+.rk-cta:hover,
+.rk-cta:focus-visible {
+  background: #1a1a1a;
+  color: #fff;
 }
 
 .rk-caption-name {
@@ -154,13 +177,12 @@ const CSS = `
   font-weight: 700;
 }
 
-/* Те же ширины, что у сеток товаров на страницах коллекций */
 @media (max-width: 1024px) {
-  .rk { max-width: 520px; }
+  .rk { max-width: 760px; }
 }
 
 @media (max-width: 768px) {
-  .rk { max-width: 420px; }
+  .rk { max-width: 520px; }
 }
 
 @media (max-width: 480px) {
@@ -176,7 +198,7 @@ if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) {
 }
 
 // Сколько длится выдвижение / поворот вещи, мс.
-const MOVE_MS = 650;
+const MOVE_MS = 520;
 // Задержка перед выдвижением по наведению, мс: чтобы вещи не дёргались, если мышь просто
 // пролетает над стойкой.
 const HOVER_INTENT_MS = 60;
@@ -185,7 +207,8 @@ const AUTOPLAY_MS = 2800;
 // Сколько после касания автопрокрутка не трогает стойку, мс.
 const PAUSE_AFTER_TOUCH_MS = 7000;
 // Ширина боковой вещи не больше такой доли от развёрнутой — чтобы при 3–4 вещах не разъезжались.
-const MAX_NARROW_RATIO = 0.4;
+// В ролике-образце боковые вещи ≈ 0,3 от развёрнутой: тонкие плотные «корешки».
+const MAX_NARROW_RATIO = 0.3;
 // Боковая вещь занимает только эту долю своего слота (остальное — просвет между вешалками).
 const SIDE_FILL = 0.8;
 // Насколько развёрнутая вещь выдвигается к зрителю (px по оси Z).
@@ -193,11 +216,15 @@ const LIFT_PX = 50;
 
 // Размеры по ширине блока (width) и числу вещей: высота, ширина развёрнутой вещи и боковой,
 // отступ слева, чтобы группа стояла по центру перекладины.
+// Пропорции сняты с ролика-образца: на широком экране развёрнутая вещь ≈ 27% перекладины,
+// высота ≈ 1,5 её ширины, а вся группа занимает ≈ 3/4 перекладины — по краям остаются
+// свободные концы трубы. На узком экране доля развёрнутой вещи растёт до 50%.
 function computeLayout(width, count) {
-  const height = Math.round(Math.min(340, Math.max(200, width * 0.62)));
-  const activeW = Math.round(Math.min(height * 0.8, width * 0.6));
+  const frac = Math.min(0.5, Math.max(0.27, 0.27 + (900 - width) * 0.00042));
+  const height = Math.round(Math.min(470, Math.max(230, width * 0.42)));
+  const activeW = Math.round(Math.min(height * 0.78, width * frac));
   const narrow =
-    count > 1 ? Math.min(activeW * MAX_NARROW_RATIO, (width - activeW) / (count - 1)) : 0;
+    count > 1 ? Math.min(activeW * MAX_NARROW_RATIO, (width * 0.9 - activeW) / (count - 1)) : 0;
   const total = activeW + narrow * (count - 1);
   return { height, activeW, narrow, startX: (width - total) / 2 };
 }
@@ -437,6 +464,10 @@ export default function ProductRack({ products = [] }) {
             {formatPrice(activePrice)}
           </span>
         </span>
+      </Link>
+
+      <Link className="rk-cta" to={`/product/${activeProduct.id}`}>
+        Смотреть наличие
       </Link>
     </section>
   );
