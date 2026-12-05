@@ -3,18 +3,24 @@ import { Link } from 'react-router-dom';
 import { formatPrice, getDiscountedPrice } from '../utils/pricing';
 
 // «Стойка с вешалками» — витрина товаров коллекции.
-// Все вещи висят на перекладине в ряд, повёрнутые боком (видны узкой полоской). Наводишь
-// курсор на вещь — она поворачивается лицом к зрителю и выдвигается вперёд: её слот
-// растёт, соседи раздвигаются и остаются висеть боком. Клик по развёрнутой вещи открывает
-// карточку товара. На телефоне (где нет наведения) вещь выдвигается по касанию, а стойка
-// ещё и сама листает вещи, пока с ней не взаимодействуют.
+// Все вещи висят на перекладине в ряд, повёрнутые боком. Наводишь курсор на вещь — она
+// разворачивается к зрителю и выдвигается вперёд: её слот растёт, соседи раздвигаются и
+// остаются висеть боком. Клик по развёрнутой вещи открывает карточку товара. На телефоне
+// (где нет наведения) вещь выдвигается по касанию, а стойка ещё и сама листает вещи.
 //
-// Как устроена анимация. Для каждой вещи считаем слот (x, w) на перекладине. Карточка с
-// фото в слоте — плоская картинка постоянной ширины A (как у развёрнутой вещи), которую мы
-// поворачиваем вокруг вертикальной оси (rotateY) в перспективе. Угол выбираем так, чтобы
-// проекция ровно заполняла слот: cos(угол) = ширина слота / A. Поэтому слот и поворот
-// анимируем вместе, покадрово (requestAnimationFrame): у обычной CSS-анимации угол и
-// ширина менялись бы по-разному и вещи наезжали бы друг на друга.
+// Откуда берётся объём. Это НЕ вращение одной плоской картинки: у каждой вещи есть настоящие
+// фото с разных ракурсов, и по мере разворота они плавно перетекают друг в друга, а слот
+// растёт от ширины «сбоку» до ширины «к зрителю».
+//   • images[0] — вещь «к зрителю» (она же обложка товара в магазине);
+//   • images[1] — та же вещь строго сбоку (на ней вещь висит, пока не выбрана).
+// Для более плавного поворота можно задать product.rackViews — список фото от «сбоку» до
+// «к зрителю» (например, сбоку → 45° → спереди). Фото — PNG на прозрачном фоне, обрезанные
+// по вещи, у обоих ракурсов одна и та же высота вещи (см. scripts/prepare-rack-photos.py).
+// Если у товара только одно фото, работает запасной вариант: оно поворачивается как плоская
+// карточка.
+//
+// Слоты и поворот анимируем покадрово (requestAnimationFrame): ширина слота и прозрачность
+// ракурсов меняются синхронно, поэтому вещи не наезжают друг на друга.
 //
 // Стили вставляются в <head> один раз при загрузке модуля — так же, как у ProductCard.
 
@@ -69,7 +75,7 @@ const CSS = `
   color: inherit;
   cursor: pointer;
   text-decoration: none;
-  /* перспектива у каждой вещи своя и симметричная — боковые вещи слева и справа выглядят одинаково */
+  /* нужна только запасному варианту с одним фото (поворот плоской карточки) */
   perspective: 900px;
   perspective-origin: 50% 25%;
   outline: none;
@@ -104,17 +110,37 @@ const CSS = `
   pointer-events: none;
 }
 
-/* Вещь: фото без рамки и подложки, как на витрине; поворачивается вокруг вертикальной оси */
+/* Вещь: фото без рамки и подложки, как на витрине */
 .rk-card {
   position: absolute;
   top: 18px;
   bottom: 0;
   left: 0;
+  right: 0;
+  transform-origin: 50% 0;
+  will-change: filter;
+}
+
+/* Один ракурс; ракурсы лежат друг на друге и перетекают по прозрачности */
+.rk-layer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+/* Запасной вариант: одно фото, поворачивается как плоская карточка */
+.rk-card--flat {
+  right: auto;
+  will-change: transform, filter;
+}
+
+.rk-card--flat .rk-layer {
   background-size: contain;
   background-position: center top;
-  transform-origin: 50% 0;
-  will-change: transform, filter;
 }
 
 .rk-caption {
@@ -206,39 +232,94 @@ const HOVER_INTENT_MS = 60;
 const AUTOPLAY_MS = 2800;
 // Сколько после касания автопрокрутка не трогает стойку, мс.
 const PAUSE_AFTER_TOUCH_MS = 7000;
-// Ширина боковой вещи не больше такой доли от развёрнутой — чтобы при 3–4 вещах не разъезжались.
-// В ролике-образце боковые вещи ≈ 0,3 от развёрнутой: тонкие плотные «корешки».
-const MAX_NARROW_RATIO = 0.3;
-// Боковая вещь занимает только эту долю своего слота (остальное — просвет между вешалками).
-const SIDE_FILL = 0.8;
-// Насколько развёрнутая вещь выдвигается к зрителю (px по оси Z).
-const LIFT_PX = 50;
+// Во сколько раз можно сузить вещь «сбоку» на узком экране, чтобы всё поместилось.
+const MIN_SIDE_SCALE = 0.5;
+// Зазор между вещами, в долях высоты вещи.
+const GAP = 0.035;
+// Запасной вариант (одно фото): ширина боковой вещи от развёрнутой, её просвет и подъём.
+const FLAT_SIDE_RATIO = 0.3;
+const FLAT_SIDE_FILL = 0.8;
+const FLAT_LIFT_PX = 50;
 
-// Размеры по ширине блока (width) и числу вещей: высота, ширина развёрнутой вещи и боковой,
-// отступ слева, чтобы группа стояла по центру перекладины.
-// Пропорции сняты с ролика-образца: на широком экране развёрнутая вещь ≈ 27% перекладины,
-// высота ≈ 1,5 её ширины, а вся группа занимает ≈ 3/4 перекладины — по краям остаются
-// свободные концы трубы. На узком экране доля развёрнутой вещи растёт до 50%.
-function computeLayout(width, count) {
-  const frac = Math.min(0.5, Math.max(0.27, 0.27 + (900 - width) * 0.00042));
-  const height = Math.round(Math.min(470, Math.max(230, width * 0.42)));
-  const activeW = Math.round(Math.min(height * 0.78, width * frac));
-  const narrow =
-    count > 1 ? Math.min(activeW * MAX_NARROW_RATIO, (width * 0.9 - activeW) / (count - 1)) : 0;
-  const total = activeW + narrow * (count - 1);
-  return { height, activeW, narrow, startX: (width - total) / 2 };
+// Ракурсы вещи от «сбоку» до «к зрителю».
+function getViews(product) {
+  if (Array.isArray(product.rackViews) && product.rackViews.length > 0) {
+    return product.rackViews.filter(Boolean);
+  }
+  const images = (product.images ?? []).filter(Boolean);
+  return images.length >= 2 ? [images[1], images[0]] : images.slice(0, 1);
 }
 
-// Позиция и ширина слота index, когда развёрнута вещь с индексом active.
-function slotRect(layout, index, active) {
-  const { activeW, narrow, startX } = layout;
+const loadAspect = (url) =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth / img.naturalHeight || 0.6);
+    img.onerror = () => resolve(0.6);
+    img.src = url;
+  });
+
+// Пропорции (ширина / высота) всех ракурсов всех вещей. Пока фото не загрузились — null.
+function useAspects(viewsList) {
+  const key = viewsList.map((urls) => urls.join('\n')).join('\n\n');
+  const [state, setState] = useState({ key: '', aspects: null });
+  useEffect(() => {
+    let cancelled = false;
+    const lists = key.split('\n\n').map((part) => part.split('\n').filter(Boolean));
+    Promise.all(lists.map((urls) => Promise.all(urls.map(loadAspect)))).then((aspects) => {
+      if (!cancelled) setState({ key, aspects });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  return state.key === key ? state.aspects : null;
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+// Смена ракурса идёт в середине поворота, а не растянута на всё движение: так фото
+// почти не просвечивают друг сквозь друга.
+const sharpen = (p) => clamp01((p - 0.3) / 0.4) ** 2 * (3 - 2 * clamp01((p - 0.3) / 0.4));
+const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+
+// Размеры по ширине блока (width) и пропорциям вещей. Пропорции сняты с ролика-образца:
+// группа занимает ≈ 3/4 перекладины, по краям остаются свободные концы трубы.
+// Возвращает: H — высота вещи; collapsed[i] / expanded[i] — ширина слота вещи «сбоку» /
+// «к зрителю» в px; gap; startX — отступ слева, чтобы группа стояла по центру.
+function computeLayout(width, aspects) {
+  const n = aspects.length;
+  const baseH = Math.round(Math.min(470, Math.max(230, width * 0.42)));
+  const avail = width * 0.92;
+  // ширины в долях высоты
+  const cw = aspects.map((a) => (a.length > 1 ? a[0] : a[0] * FLAT_SIDE_RATIO));
+  const ew = aspects.map((a) => a[a.length - 1]);
+  const sumC = cw.reduce((s, v) => s + v, 0);
+  const gaps = GAP * (n - 1);
+  const need = (k, scale) => scale * (sumC - cw[k]) + ew[k] + gaps; // ширина ряда при активной k
+
+  let H = baseH;
+  let scale = 1;
+  if (n > 1) {
+    for (let k = 0; k < n; k += 1) {
+      const room = avail / H - gaps - ew[k];
+      scale = Math.min(scale, room / Math.max(sumC - cw[k], 0.0001));
+    }
+    if (scale < MIN_SIDE_SCALE) {
+      scale = MIN_SIDE_SCALE;
+      const worst = Math.max(...aspects.map((_, k) => need(k, scale)));
+      H = Math.min(baseH, avail / worst);
+    }
+  }
+  const totals = aspects.map((_, k) => need(k, scale) * H);
+  const avgTotal = totals.reduce((s, v) => s + v, 0) / n;
   return {
-    x: startX + index * narrow + (index > active ? activeW - narrow : 0),
-    w: index === active ? activeW : narrow,
+    H,
+    gap: GAP * H,
+    collapsed: cw.map((v) => v * H * scale),
+    expanded: ew.map((v) => v * H),
+    startX: (width - avgTotal) / 2,
   };
 }
-
-const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
 
 /**
  * @param {Array} products — товары коллекции из API (id, name, price, discountPercent, images)
@@ -249,13 +330,18 @@ export default function ProductRack({ products = [] }) {
   const [active, setActive] = useState(0);
   const [width, setWidth] = useState(0);
 
+  const viewsList = products.map(getViews);
+  const aspects = useAspects(viewsList);
+  const ready = aspects !== null && aspects.every((a) => a.length > 0);
+
   const rootRef = useRef(null);
   const stageRef = useRef(null);
   const itemEls = useRef([]);
   const cardEls = useRef([]);
+  const layerEls = useRef([]); // layerEls.current[i][j] — ракурс j вещи i
   const wireEls = useRef([]);
-  const slotsRef = useRef([]); // текущие (анимируемые) {x, w} каждого слота
-  const layoutRef = useRef(computeLayout(0, count));
+  const qRef = useRef([]); // 0 — вещь висит боком, 1 — развёрнута к зрителю (анимируется)
+  const layoutRef = useRef(null);
   const rafRef = useRef(0);
   const prevWidthRef = useRef(0);
   const currentRef = useRef(0);
@@ -271,7 +357,7 @@ export default function ProductRack({ products = [] }) {
 
   const current = Math.min(active, Math.max(count - 1, 0));
   currentRef.current = current;
-  const layout = computeLayout(width, count);
+  const layout = ready && width > 0 ? computeLayout(width, aspects) : null;
   layoutRef.current = layout;
 
   // Ширина блока: от неё зависят все размеры.
@@ -286,75 +372,87 @@ export default function ProductRack({ products = [] }) {
     return () => observer.disconnect();
   }, [hasRack]);
 
-  // Рисуем все вещи по текущим slotsRef: положение слота, поворот, затемнение, подъём.
+  // Рисуем все вещи по текущим qRef: положение слота, ракурс, затемнение, подъём.
   const paintAll = () => {
-    const { activeW, narrow } = layoutRef.current;
-    const span = Math.max(1, activeW - narrow);
-    slotsRef.current.forEach((slot, i) => {
+    const L = layoutRef.current;
+    if (!L) return;
+    let x = L.startX;
+    qRef.current.forEach((q, i) => {
       const item = itemEls.current[i];
       const card = cardEls.current[i];
-      if (!item || !card || !slot) return;
+      if (!item || !card) return;
+      const layers = layerEls.current[i] ?? [];
+      const w = lerp(L.collapsed[i], L.expanded[i], q);
 
-      // q: 0 — вещь висит боком, 1 — развёрнута лицом
-      const q = Math.min(1, Math.max(0, (slot.w - narrow) / span));
-      // Боковая вещь занимает не весь слот, а SIDE_FILL от него — между вешалками просвет
-      const fill = SIDE_FILL + (1 - SIDE_FILL) * q;
-      const projected = slot.w * fill;
-      const angle = (Math.acos(Math.min(1, projected / activeW)) * 180) / Math.PI;
+      item.style.left = `${x}px`;
+      item.style.width = `${w}px`;
+      // Развёрнутая вещь поверх соседей
+      item.style.zIndex = String(Math.round(q * 100));
+      x += w + L.gap;
 
-      item.style.left = `${slot.x}px`;
-      item.style.width = `${slot.w}px`;
-      // Развёрнутая вещь поверх соседей: чем шире слот, тем выше
-      item.style.zIndex = String(Math.round(slot.w));
+      const n = layers.length;
+      if (n > 1) {
+        // Ракурсы лежат стопкой: следующий проявляется поверх предыдущего, а предыдущий
+        // пропадает, только когда следующий уже полностью виден — вещь не «просвечивает».
+        const t = q * (n - 1);
+        layers.forEach((layer, j) => {
+          if (!layer) return;
+          const op = j === 0 ? (t >= 1 ? 0 : 1) : t >= j + 1 ? 0 : sharpen(clamp01(t - (j - 1)));
+          layer.style.opacity = op.toFixed(3);
+        });
+        card.style.left = '0px';
+        card.style.width = `${w}px`;
+      } else {
+        // Запасной вариант: плоская карточка, ширина слота = проекция при повороте
+        const fill = FLAT_SIDE_FILL + (1 - FLAT_SIDE_FILL) * q;
+        const angle = (Math.acos(Math.min(1, (w * fill) / L.expanded[i])) * 180) / Math.PI;
+        card.style.width = `${L.expanded[i]}px`;
+        card.style.left = `${(w - L.expanded[i]) / 2}px`;
+        card.style.transform = `translateZ(${(q * FLAT_LIFT_PX).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
+      }
 
-      card.style.width = `${activeW}px`;
-      card.style.left = `${(slot.w - activeW) / 2}px`;
-      card.style.transform = `translateZ(${(q * LIFT_PX).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
       const dark = (0.86 + 0.14 * q).toFixed(3);
       card.style.filter =
         q > 0.02
           ? `brightness(${dark}) drop-shadow(0 ${(10 * q).toFixed(1)}px ${(12 * q).toFixed(1)}px rgba(0,0,0,${(0.3 * q).toFixed(2)}))`
           : `brightness(${dark})`;
 
-      // Плечики вешалки — уже самой вещи, по центру слота
+      // Плечики вешалки: боком — тонкая палочка, к зрителю — на всю ширину плеч
       const wire = wireEls.current[i];
       if (wire) {
-        const hangerW = projected * 0.5;
-        wire.style.left = `${(slot.w - hangerW) / 2}px`;
+        const hangerW = Math.min(w, Math.max(6, L.expanded[i] * 0.5 * q));
+        wire.style.left = `${(w - hangerW) / 2}px`;
         wire.style.width = `${hangerW}px`;
       }
     });
   };
 
-  // Двигаем слоты к новым целям: плавно, а при первом показе / смене размера окна — сразу.
+  // Двигаем вещи к новым целям: плавно, а при первом показе / смене размера окна — сразу.
   useLayoutEffect(() => {
-    if (!hasRack || width === 0) return undefined;
-    const targets = Array.from({ length: count }, (_, i) => slotRect(layoutRef.current, i, current));
+    if (!hasRack || !ready || width === 0) return undefined;
+    const targets = Array.from({ length: count }, (_, i) => (i === current ? 1 : 0));
     const resized = prevWidthRef.current !== width;
     prevWidthRef.current = width;
     cancelAnimationFrame(rafRef.current);
 
-    if (resized || reduceMotion || slotsRef.current.length !== targets.length) {
-      slotsRef.current = targets;
+    if (resized || reduceMotion || qRef.current.length !== count) {
+      qRef.current = targets;
       paintAll();
       return undefined;
     }
 
-    const from = slotsRef.current.map((s) => ({ ...s }));
+    const from = qRef.current.slice();
     const startedAt = performance.now();
     const step = (now) => {
       const p = Math.min(1, (now - startedAt) / MOVE_MS);
       const e = easeInOut(p);
-      slotsRef.current = targets.map((t, i) => ({
-        x: from[i].x + (t.x - from[i].x) * e,
-        w: from[i].w + (t.w - from[i].w) * e,
-      }));
+      qRef.current = targets.map((t, i) => lerp(from[i], t, e));
       paintAll();
       if (p < 1) rafRef.current = requestAnimationFrame(step);
     };
     rafRef.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [hasRack, width, count, current, reduceMotion]);
+  }, [hasRack, ready, width, count, current, reduceMotion]);
 
   // На экране ли стойка (за кадром автопрокрутка не нужна).
   useEffect(() => {
@@ -394,12 +492,17 @@ export default function ProductRack({ products = [] }) {
 
   return (
     <section ref={rootRef} className="rk" aria-label="Витрина коллекции">
-      <div ref={stageRef} className="rk-stage" style={{ height: layout.height + 18 }}>
+      <div
+        ref={stageRef}
+        className="rk-stage"
+        style={{ height: layout ? Math.round(layout.H) + 18 : 0 }}
+      >
         <div className="rk-rail" aria-hidden="true" />
 
-        {width > 0 &&
+        {layout &&
           products.map((product, index) => {
-            const image = product.images?.[0];
+            const views = viewsList[index];
+            layerEls.current[index] = [];
             return (
               <Link
                 key={product.id}
@@ -448,9 +551,19 @@ export default function ProductRack({ products = [] }) {
                   ref={(el) => {
                     cardEls.current[index] = el;
                   }}
-                  className="rk-card"
-                  style={{ backgroundImage: image ? `url(${image})` : undefined }}
-                />
+                  className={views.length > 1 ? 'rk-card' : 'rk-card rk-card--flat'}
+                >
+                  {views.map((url, j) => (
+                    <span
+                      key={url}
+                      ref={(el) => {
+                        layerEls.current[index][j] = el;
+                      }}
+                      className="rk-layer"
+                      style={{ backgroundImage: `url(${url})` }}
+                    />
+                  ))}
+                </span>
               </Link>
             );
           })}
