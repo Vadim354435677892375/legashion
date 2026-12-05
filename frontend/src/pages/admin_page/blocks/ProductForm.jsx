@@ -1,6 +1,12 @@
 import { useRef, useState } from 'react';
 import { adminPost, adminPut, adminUploadImage } from '../../../utils/adminApi';
 import { AVAILABLE_SIZES, DEFAULT_SIZES } from '../../../utils/sizes';
+import {
+  RACK_VIEW_ANGLE,
+  RACK_VIEW_SIDE,
+  parseImageView,
+  setImageView,
+} from '../../../utils/rackViews';
 
 // Форма создания/редактирования товара. Тело запроса должно совпадать с
 // upsertProductSchema (backend/src/schemas/product.js): price и discountPercent —
@@ -132,6 +138,13 @@ export default function ProductForm({ product, collections, onCancel, onSaved })
 
   function removeImage(index) {
     update({ imageUrls: form.imageUrls.filter((_, i) => i !== index) });
+  }
+
+  // Ракурс фото для стойки в коллекции: пишется в «хвост» ссылки (см. utils/rackViews.js)
+  function changeImageView(index, view) {
+    const next = [...form.imageUrls];
+    next[index] = setImageView(next[index], view || null);
+    update({ imageUrls: next });
   }
 
   function moveImage(index, direction) {
@@ -468,7 +481,17 @@ export default function ProductForm({ product, collections, onCancel, onSaved })
             {form.imageUrls.map((url, index) => (
               <li key={`${url}-${index}`}>
                 <img src={url} alt="" />
-                <span className="admin-image-url">{url}</span>
+                <span className="admin-image-url">{parseImageView(url).url}</span>
+                <select
+                  className="admin-image-view"
+                  value={parseImageView(url).view ?? ''}
+                  onChange={(e) => changeImageView(index, e.target.value)}
+                  aria-label="Ракурс фото для стойки"
+                >
+                  <option value="">Обычное фото</option>
+                  <option value={RACK_VIEW_ANGLE}>Стойка: под 45°</option>
+                  <option value={RACK_VIEW_SIDE}>Стойка: сбоку</option>
+                </select>
                 <button type="button" onClick={() => moveImage(index, -1)} disabled={index === 0}>
                   ↑
                 </button>

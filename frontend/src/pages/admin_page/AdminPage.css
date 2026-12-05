@@ -322,6 +322,13 @@
   background: #e4e4e7;
 }
 
+.admin-image-view {
+  flex: none;
+  max-width: 150px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
 .admin-image-url {
   flex: 1;
   font-size: 12px;
