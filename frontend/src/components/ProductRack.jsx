@@ -62,11 +62,12 @@ const CSS = `
   background: linear-gradient(to right, #eee, #8c8c8c);
 }
 
-/* Слот одной вещи: положение и ширину задаёт JS */
+/* Слот одной вещи: положение (transform) и ширину задаёт JS */
 .rk-item {
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   display: block;
   padding: 0;
   border: 0;
@@ -117,18 +118,35 @@ const CSS = `
   left: 0;
   right: 0;
   transform-origin: 50% 0;
-  will-change: filter;
 }
 
-/* Один ракурс; ракурсы лежат друг на друге и перетекают по прозрачности */
+/* Один ракурс. Ракурсы лежат друг на друге по центру вещи и сменяют друг друга по
+   прозрачности. Размер слоя постоянный (его задаёт React), а ширину слота подгоняет JS через
+   transform: scaleX — картинка растеризуется один раз, а на каждом кадре только растягивается
+   на видеокарте. Поэтому анимация не дёргается даже с тяжёлыми фото. */
 .rk-layer {
   position: absolute;
   top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  left: 50%;
+  height: 100%;
   background-repeat: no-repeat;
   background-size: 100% 100%;
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+
+/* Тень под вещью: меняется только прозрачность, это дёшево */
+.rk-shadow {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -8px;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.38) 0%, rgba(0, 0, 0, 0) 70%);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
 }
 
 /* Запасной вариант: одно фото, поворачивается как плоская карточка */
@@ -138,8 +156,15 @@ const CSS = `
 }
 
 .rk-card--flat .rk-layer {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  height: auto;
   background-size: contain;
   background-position: center top;
+  will-change: auto;
 }
 
 /* Студийное фото на белом фоне: «умножаем» на фон страницы — белое исчезает */
@@ -228,7 +253,7 @@ if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) {
 }
 
 // Сколько длится выдвижение / поворот вещи, мс.
-const MOVE_MS = 520;
+const MOVE_MS = 650;
 // Задержка перед выдвижением по наведению, мс: чтобы вещи не дёргались, если мышь просто
 // пролетает над стойкой.
 const HOVER_INTENT_MS = 60;
@@ -279,17 +304,18 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 // Каждый ракурс виден только возле своего угла, а на полпути к соседнему меняется на него за
 // короткую долю хода: снизу ничего не остаётся, поэтому вещь не «двоится». Пара соседних
 // ракурсов в сумме всегда даёт 1, так что в момент смены нет ни провала, ни вспышки.
-const SWAP_HALF = 0.05;
+const SWAP_HALF = 0.03;
 const viewOpacity = (t, j) => {
   const k = clamp01((Math.abs(t - j) - (0.5 - SWAP_HALF)) / (2 * SWAP_HALF));
   return 1 - k * k * (3 - 2 * k);
 };
-const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+// Мягкое разгон-торможение без резкого «рывка» в середине
+const easeInOut = (p) => (1 - Math.cos(Math.PI * p)) / 2;
 
 // Размеры по ширине блока (width) и пропорциям вещей. Пропорции сняты с ролика-образца:
 // группа занимает ≈ 3/4 перекладины, по краям остаются свободные концы трубы.
 // Возвращает: H — высота вещи; stops[i][j] — ширина слота вещи i в ракурсе j в px
-// (от «сбоку» до «к зрителю»); gap; startX — отступ слева, чтобы группа стояла по центру.
+// (от «сбоку» до «к зрителю»); natural[i][j] — настоящий размер фото; gap; startX — отступ слева, чтобы группа стояла по центру.
 function computeLayout(rawAspects, width) {
   const aspects = rawAspects.map((a) =>
     a.length > 1 ? [Math.max(a[0], MIN_SIDE_ASPECT), ...a.slice(1)] : a,
@@ -324,7 +350,9 @@ function computeLayout(rawAspects, width) {
       ? a.map((v, j) => (j === 0 ? v * H * scale : v * H))
       : [cw[i] * H * scale, ew[i] * H],
   );
-  return { H, gap: GAP * H, stops, startX: (width - avgTotal) / 2 };
+  // Настоящая ширина каждого ракурса (без поправок): размер слоя-картинки на странице
+  const natural = rawAspects.map((a) => a.map((v) => v * H));
+  return { H, gap: GAP * H, stops, natural, startX: (width - avgTotal) / 2 };
 }
 
 /**
@@ -346,6 +374,7 @@ export default function ProductRack({ products = [] }) {
   const cardEls = useRef([]);
   const layerEls = useRef([]); // layerEls.current[i][j] — ракурс j вещи i
   const wireEls = useRef([]);
+  const shadowEls = useRef([]);
   const qRef = useRef([]); // 0 — вещь висит боком, 1 — развёрнута к зрителю (анимируется)
   const layoutRef = useRef(null);
   const rafRef = useRef(0);
@@ -401,19 +430,24 @@ export default function ProductRack({ products = [] }) {
         w = lerp(stops[0], stops[1], q);
       }
 
-      item.style.left = `${x}px`;
-      item.style.width = `${w}px`;
+      // Слот двигаем transform'ом (без пересчёта раскладки), ширина нужна только для наведения
+      item.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      item.style.width = `${w.toFixed(2)}px`;
       // Развёрнутая вещь поверх соседей
       item.style.zIndex = String(Math.round(q * 100));
       x += w + L.gap;
 
       if (n > 1) {
         const t = q * (n - 1);
+        card.style.width = `${w.toFixed(2)}px`;
         layers.forEach((layer, j) => {
-          if (layer) layer.style.opacity = viewOpacity(t, j).toFixed(3);
+          if (!layer) return;
+          // Каждый ракурс растягиваем по ширине слота; сам слой остаётся неизменного размера
+          layer.style.transform = `scaleX(${(w / L.natural[i][j]).toFixed(4)})`;
+          layer.style.opacity = viewOpacity(t, j).toFixed(3);
         });
-        card.style.left = '0px';
-        card.style.width = `${w}px`;
+        const shadow = shadowEls.current[i];
+        if (shadow) shadow.style.opacity = q.toFixed(3);
       } else {
         // Запасной вариант: плоская карточка, ширина слота = проекция при повороте
         const fill = FLAT_SIDE_FILL + (1 - FLAT_SIDE_FILL) * q;
@@ -421,17 +455,6 @@ export default function ProductRack({ products = [] }) {
         card.style.width = `${expanded}px`;
         card.style.left = `${(w - expanded) / 2}px`;
         card.style.transform = `translateZ(${(q * FLAT_LIFT_PX).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
-      }
-
-      if (n > 1) {
-        const dark = (0.86 + 0.14 * q).toFixed(3);
-        card.style.filter =
-          q > 0.02
-            ? `brightness(${dark}) drop-shadow(0 ${(10 * q).toFixed(1)}px ${(12 * q).toFixed(1)}px rgba(0,0,0,${(0.3 * q).toFixed(2)}))`
-            : `brightness(${dark})`;
-      } else {
-        // Плоская карточка: ни затемнения, ни тени — они проявили бы прямоугольник фото
-        card.style.filter = 'none';
       }
 
       // Плечики вешалки: боком — тонкая палочка, к зрителю — на всю ширину плеч
@@ -570,16 +593,31 @@ export default function ProductRack({ products = [] }) {
                   }}
                   className={views.length > 1 ? 'rk-card' : 'rk-card rk-card--flat'}
                 >
-                  {views.map((url, j) => (
+                  {views.length > 1 && (
                     <span
-                      key={url}
                       ref={(el) => {
-                        layerEls.current[index][j] = el;
+                        shadowEls.current[index] = el;
                       }}
-                      className="rk-layer"
-                      style={{ backgroundImage: `url(${url})` }}
+                      className="rk-shadow"
+                      aria-hidden="true"
                     />
-                  ))}
+                  )}
+                  {views.map((url, j) => {
+                    const nat = layout.natural[index][j];
+                    return (
+                      <span
+                        key={url}
+                        ref={(el) => {
+                          layerEls.current[index][j] = el;
+                        }}
+                        className="rk-layer"
+                        style={{
+                          backgroundImage: `url(${url})`,
+                          ...(views.length > 1 ? { width: nat, marginLeft: -nat / 2 } : null),
+                        }}
+                      />
+                    );
+                  })}
                 </span>
               </Link>
             );
