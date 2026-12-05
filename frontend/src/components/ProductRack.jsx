@@ -238,6 +238,9 @@ const AUTOPLAY_MS = 2800;
 const PAUSE_AFTER_TOUCH_MS = 7000;
 // Во сколько раз можно сузить вещь «сбоку» на узком экране, чтобы всё поместилось.
 const MIN_SIDE_SCALE = 0.5;
+// Самая узкая боковая вещь, в долях высоты: совсем тонкое фото сбоку чуть растягивается, иначе
+// вещь на стойке превращается в «простыню» и ряд выглядит реже, чем в образце.
+const MIN_SIDE_ASPECT = 0.16;
 // Зазор между вещами, в долях высоты вещи.
 const GAP = 0.035;
 // Запасной вариант (одно фото): ширина боковой вещи от развёрнутой, её просвет и подъём.
@@ -272,11 +275,14 @@ function useAspects(viewsList) {
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
-// Смена ракурса — короткая вспышка ровно в середине поворота: вещи не «двоятся» и не
-// просвечивают друг сквозь друга.
-const sharpen = (p) => {
-  const k = clamp01((p - 0.42) / 0.16);
-  return k * k * (3 - 2 * k);
+// Прозрачность ракурса j, когда вещь повёрнута на t (t = 0 — первый ракурс, t = n−1 — последний).
+// Каждый ракурс виден только возле своего угла, а на полпути к соседнему меняется на него за
+// короткую долю хода: снизу ничего не остаётся, поэтому вещь не «двоится». Пара соседних
+// ракурсов в сумме всегда даёт 1, так что в момент смены нет ни провала, ни вспышки.
+const SWAP_HALF = 0.05;
+const viewOpacity = (t, j) => {
+  const k = clamp01((Math.abs(t - j) - (0.5 - SWAP_HALF)) / (2 * SWAP_HALF));
+  return 1 - k * k * (3 - 2 * k);
 };
 const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
 
@@ -284,7 +290,10 @@ const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
 // группа занимает ≈ 3/4 перекладины, по краям остаются свободные концы трубы.
 // Возвращает: H — высота вещи; stops[i][j] — ширина слота вещи i в ракурсе j в px
 // (от «сбоку» до «к зрителю»); gap; startX — отступ слева, чтобы группа стояла по центру.
-function computeLayout(width, aspects) {
+function computeLayout(rawAspects, width) {
+  const aspects = rawAspects.map((a) =>
+    a.length > 1 ? [Math.max(a[0], MIN_SIDE_ASPECT), ...a.slice(1)] : a,
+  );
   const n = aspects.length;
   const baseH = Math.round(Math.min(470, Math.max(230, width * 0.42)));
   const avail = width * 0.92;
@@ -354,7 +363,7 @@ export default function ProductRack({ products = [] }) {
 
   const current = Math.min(active, Math.max(count - 1, 0));
   currentRef.current = current;
-  const layout = ready && width > 0 ? computeLayout(width, aspects) : null;
+  const layout = ready && width > 0 ? computeLayout(aspects, width) : null;
   layoutRef.current = layout;
 
   // Ширина блока: от неё зависят все размеры.
@@ -399,13 +408,9 @@ export default function ProductRack({ products = [] }) {
       x += w + L.gap;
 
       if (n > 1) {
-        // Ракурсы лежат стопкой: следующий проявляется поверх предыдущего, а предыдущий
-        // пропадает, только когда следующий уже полностью виден — вещь не «просвечивает».
         const t = q * (n - 1);
         layers.forEach((layer, j) => {
-          if (!layer) return;
-          const op = j === 0 ? (t >= 1 ? 0 : 1) : t >= j + 1 ? 0 : sharpen(clamp01(t - (j - 1)));
-          layer.style.opacity = op.toFixed(3);
+          if (layer) layer.style.opacity = viewOpacity(t, j).toFixed(3);
         });
         card.style.left = '0px';
         card.style.width = `${w}px`;
