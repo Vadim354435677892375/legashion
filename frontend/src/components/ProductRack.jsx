@@ -19,7 +19,10 @@ import { getRackViews } from '../utils/rackViews';
 // «растворяется» в фоне страницы.
 //
 // Слоты и поворот анимируем покадрово (requestAnimationFrame): ширина слота и прозрачность
-// ракурсов меняются синхронно, поэтому вещи не наезжают друг на друга.
+// ракурсов меняются синхронно, поэтому вещи не наезжают друг на друга. Каждая вещь движется как
+// критически демпфированная пружина (быстрый старт и долгое мягкое затухание, как в ролике-образце):
+// скорость не обнуляется, когда цель меняется на ходу, поэтому, сколько ни води по стойке, движение
+// не «встаёт и дёргается заново».
 //
 // Стили вставляются в <head> один раз при загрузке модуля — так же, как у ProductCard.
 
@@ -167,8 +170,14 @@ const CSS = `
   will-change: auto;
 }
 
-/* Студийное фото на белом фоне: «умножаем» на фон страницы — белое исчезает */
-.rk-item--flat {
+/* Студийное фото на белом фоне: «умножаем» на фон страницы — белое исчезает.
+   Если запасных вещей нет совсем или все такие — смешиваем всю сцену одним слоем (дешевле, чем
+   по слою на каждую вещь: у слотов, меняющих ширину каждый кадр, это главный источник рывков). */
+.rk-stage--flat {
+  mix-blend-mode: multiply;
+}
+
+.rk-item--flat-mixed {
   mix-blend-mode: multiply;
 }
 
@@ -179,6 +188,7 @@ const CSS = `
   gap: 2px;
   margin: 12px auto 0;
   min-height: 34px;
+  max-width: 100%;
   font-family: var(--font-main);
   text-align: center;
   color: #3a3a3a;
@@ -209,9 +219,14 @@ const CSS = `
 }
 
 .rk-caption-name {
+  max-width: 100%;
   font-size: 11px;
   letter-spacing: 0.02em;
   line-height: 1.5;
+  /* в одну строку: иначе длинное название меняет высоту подписи, и всё ниже на странице прыгает */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rk-caption-price {
@@ -252,8 +267,9 @@ if (typeof document !== 'undefined' && !document.getElementById(STYLE_ID)) {
   document.head.appendChild(styleTag);
 }
 
-// Сколько длится выдвижение / поворот вещи, мс.
-const MOVE_MS = 650;
+// «Жёсткость» пружины выдвижения / поворота вещи, рад/с. Больше — быстрее и резче, меньше —
+// медленнее и мягче. 10 даёт то же затухание, что в ролике-образце (≈ 0,7 с до полной остановки).
+const SPRING_OMEGA = 10;
 // Задержка перед выдвижением по наведению, мс: чтобы вещи не дёргались, если мышь просто
 // пролетает над стойкой.
 const HOVER_INTENT_MS = 60;
@@ -273,10 +289,19 @@ const FLAT_SIDE_RATIO = 0.3;
 const FLAT_SIDE_FILL = 0.8;
 const FLAT_LIFT_PX = 50;
 
+// Загруженные и декодированные картинки держим в памяти: иначе браузер выкидывает их из кэша
+// декодирования, и первый показ ракурса на ходу анимации «подвисает» на разборе тяжёлого PNG.
+const imageCache = new Map();
+
 const loadAspect = (url) =>
   new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => resolve(img.naturalWidth / img.naturalHeight || 0.6);
+    img.onload = () => {
+      imageCache.set(url, img);
+      // декодируем заранее, в фоне, не задерживая показ стойки
+      if (img.decode) img.decode().catch(() => {});
+      resolve(img.naturalWidth / img.naturalHeight || 0.6);
+    };
     img.onerror = () => resolve(0.6);
     img.src = url;
   });
@@ -309,8 +334,17 @@ const viewOpacity = (t, j) => {
   const k = clamp01((Math.abs(t - j) - (0.5 - SWAP_HALF)) / (2 * SWAP_HALF));
   return 1 - k * k * (3 - 2 * k);
 };
-// Мягкое разгон-торможение без резкого «рывка» в середине
-const easeInOut = (p) => (1 - Math.cos(Math.PI * p)) / 2;
+// Шаг критически демпфированной пружины за dt секунд (точное решение, поэтому устойчив при любом
+// dt, в том числе после «подвисшего» кадра). Возвращает новые [положение, скорость].
+const springStep = (x, v, target, dt, omega) => {
+  const d = x - target;
+  const k = Math.exp(-omega * dt);
+  const c = v + omega * d;
+  return [target + (d + c * dt) * k, (v - omega * c * dt) * k];
+};
+// Когда пружину можно считать остановившейся
+const SPRING_EPS_POS = 0.0004;
+const SPRING_EPS_VEL = 0.004;
 
 // Размеры по ширине блока (width) и пропорциям вещей. Пропорции сняты с ролика-образца:
 // группа занимает ≈ 3/4 перекладины, по краям остаются свободные концы трубы.
@@ -376,6 +410,10 @@ export default function ProductRack({ products = [] }) {
   const wireEls = useRef([]);
   const shadowEls = useRef([]);
   const qRef = useRef([]); // 0 — вещь висит боком, 1 — развёрнута к зрителю (анимируется)
+  const vRef = useRef([]); // скорость каждой вещи (для пружины)
+  const targetRef = useRef([]); // куда стремится каждая вещь: 1 у выбранной, 0 у остальных
+  const lastTickRef = useRef(0);
+  const lastPointerRef = useRef({ x: -1e9, y: -1e9 });
   const layoutRef = useRef(null);
   const rafRef = useRef(0);
   const prevWidthRef = useRef(0);
@@ -444,7 +482,9 @@ export default function ProductRack({ products = [] }) {
           if (!layer) return;
           // Каждый ракурс растягиваем по ширине слота; сам слой остаётся неизменного размера
           layer.style.transform = `scaleX(${(w / L.natural[i][j]).toFixed(4)})`;
-          layer.style.opacity = viewOpacity(t, j).toFixed(3);
+          // не ровно 0: полностью прозрачный слой браузер не растеризует и «будит» только в
+          // момент показа — это и есть подвисание на первом повороте (0,002 глазу не видно)
+          layer.style.opacity = Math.max(0.002, viewOpacity(t, j)).toFixed(3);
         });
         const shadow = shadowEls.current[i];
         if (shadow) shadow.style.opacity = q.toFixed(3);
@@ -453,8 +493,8 @@ export default function ProductRack({ products = [] }) {
         const fill = FLAT_SIDE_FILL + (1 - FLAT_SIDE_FILL) * q;
         const angle = (Math.acos(Math.min(1, (w * fill) / expanded)) * 180) / Math.PI;
         card.style.width = `${expanded}px`;
-        card.style.left = `${(w - expanded) / 2}px`;
-        card.style.transform = `translateZ(${(q * FLAT_LIFT_PX).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
+        // сдвиг через transform, а не left: так на каждом кадре не пересчитывается раскладка
+        card.style.transform = `translateX(${((w - expanded) / 2).toFixed(2)}px) translateZ(${(q * FLAT_LIFT_PX).toFixed(1)}px) rotateY(${angle.toFixed(2)}deg)`;
       }
 
       // Плечики вешалки: боком — тонкая палочка, к зрителю — на всю ширину плеч
@@ -467,32 +507,62 @@ export default function ProductRack({ products = [] }) {
     });
   };
 
-  // Двигаем вещи к новым целям: плавно, а при первом показе / смене размера окна — сразу.
+  // Двигаем вещи к новым целям. Цель можно менять в любой момент: пружина продолжает с текущей
+  // скоростью, а не начинает заново. При первом показе / смене размера окна — без анимации.
   useLayoutEffect(() => {
-    if (!hasRack || !ready || width === 0) return undefined;
+    if (!hasRack || !ready || width === 0) return;
     const targets = Array.from({ length: count }, (_, i) => (i === current ? 1 : 0));
     const resized = prevWidthRef.current !== width;
     prevWidthRef.current = width;
-    cancelAnimationFrame(rafRef.current);
+    targetRef.current = targets;
 
     if (resized || reduceMotion || qRef.current.length !== count) {
-      qRef.current = targets;
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+      qRef.current = targets.slice();
+      vRef.current = targets.map(() => 0);
       paintAll();
-      return undefined;
+      return;
     }
+    if (rafRef.current) return; // цикл уже идёт и сам подхватит новые цели
 
-    const from = qRef.current.slice();
-    const startedAt = performance.now();
-    const step = (now) => {
-      const p = Math.min(1, (now - startedAt) / MOVE_MS);
-      const e = easeInOut(p);
-      qRef.current = targets.map((t, i) => lerp(from[i], t, e));
+    lastTickRef.current = performance.now();
+    const tick = (now) => {
+      // dt ограничен: после сворачивания вкладки не должно быть «прыжка»
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTickRef.current) / 1000));
+      lastTickRef.current = now;
+      let moving = false;
+      const q = qRef.current.slice();
+      const v = vRef.current.slice();
+      for (let i = 0; i < q.length; i += 1) {
+        const goal = targetRef.current[i] ?? 0;
+        const [nq, nv] = springStep(q[i], v[i] ?? 0, goal, dt, SPRING_OMEGA);
+        if (Math.abs(nq - goal) < SPRING_EPS_POS && Math.abs(nv) < SPRING_EPS_VEL) {
+          q[i] = goal;
+          v[i] = 0;
+        } else {
+          q[i] = nq;
+          v[i] = nv;
+          moving = true;
+        }
+      }
+      qRef.current = q;
+      vRef.current = v;
       paintAll();
-      if (p < 1) rafRef.current = requestAnimationFrame(step);
+      rafRef.current = moving ? requestAnimationFrame(tick) : 0;
     };
-    rafRef.current = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(tick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasRack, ready, width, count, current, reduceMotion]);
+
+  // Остановить цикл анимации при уходе со страницы
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    },
+    [],
+  );
 
   // На экране ли стойка (за кадром автопрокрутка не нужна).
   useEffect(() => {
@@ -521,6 +591,8 @@ export default function ProductRack({ products = [] }) {
   // Из одной вещи стойки не получится — для неё обычной карточки в сетке достаточно.
   if (!hasRack) return null;
 
+  const allFlat = viewsList.every((views) => views.length <= 1);
+
   const activeProduct = products[current];
   const activePrice = getDiscountedPrice(activeProduct.price, activeProduct.discountPercent ?? 0);
   const hasDiscount = (activeProduct.discountPercent ?? 0) > 0;
@@ -534,7 +606,7 @@ export default function ProductRack({ products = [] }) {
     <section ref={rootRef} className="rk" aria-label="Витрина коллекции">
       <div
         ref={stageRef}
-        className="rk-stage"
+        className={allFlat ? 'rk-stage rk-stage--flat' : 'rk-stage'}
         style={{ height: layout ? Math.round(layout.H) + 18 : 0 }}
       >
         <div className="rk-rail" aria-hidden="true" />
@@ -549,13 +621,22 @@ export default function ProductRack({ products = [] }) {
                 ref={(el) => {
                   itemEls.current[index] = el;
                 }}
-                className={views.length > 1 ? 'rk-item' : 'rk-item rk-item--flat'}
+                className={
+                  views.length > 1 ? 'rk-item' : allFlat ? 'rk-item' : 'rk-item rk-item--flat-mixed'
+                }
                 to={`/product/${product.id}`}
                 aria-label={product.name}
-                onPointerEnter={(e) => {
-                  // Мышь: вещь выдвигается по наведению (с небольшой задержкой)
+                onPointerMove={(e) => {
+                  // Мышь: вещь выдвигается по наведению (с небольшой задержкой). Реагируем только на
+                  // настоящее движение мыши: когда слоты едут, под неподвижным курсором оказываются
+                  // соседи, и браузер шлёт «наведение» сам — без этой проверки стойка начинала
+                  // перескакивать с вещи на вещь без участия руки.
                   if (e.pointerType !== 'mouse') return;
+                  const last = lastPointerRef.current;
+                  if (Math.abs(e.clientX - last.x) < 2 && Math.abs(e.clientY - last.y) < 2) return;
+                  lastPointerRef.current = { x: e.clientX, y: e.clientY };
                   clearTimeout(hoverTimerRef.current);
+                  if (index === currentRef.current) return;
                   hoverTimerRef.current = setTimeout(() => pick(index), HOVER_INTENT_MS);
                 }}
                 onPointerLeave={() => clearTimeout(hoverTimerRef.current)}
