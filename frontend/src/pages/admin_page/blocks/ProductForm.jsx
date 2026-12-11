@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { adminPost, adminPut, adminUploadImage } from '../../../utils/adminApi';
 import { AVAILABLE_SIZES, DEFAULT_SIZES } from '../../../utils/sizes';
 import {
-  RACK_VIEW_ANGLE,
+  RACK_ANGLES,
   RACK_VIEW_SIDE,
   parseImageView,
   setImageView,
@@ -489,8 +489,12 @@ export default function ProductForm({ product, collections, onCancel, onSaved })
                   aria-label="Ракурс фото для стойки"
                 >
                   <option value="">Обычное фото</option>
-                  <option value={RACK_VIEW_ANGLE}>Стойка: под 45°</option>
                   <option value={RACK_VIEW_SIDE}>Стойка: сбоку</option>
+                  {RACK_ANGLES.map((angle) => (
+                    <option key={angle} value={angle}>
+                      Стойка: под {angle}°
+                    </option>
+                  ))}
                 </select>
                 <button type="button" onClick={() => moveImage(index, -1)} disabled={index === 0}>
                   ↑
