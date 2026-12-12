@@ -358,6 +358,61 @@ const springStep = (x, v, target, dt, omega) => {
 const SPRING_EPS_POS = 0.0004;
 const SPRING_EPS_VEL = 0.004;
 
+// Ширина слота при повороте. Нельзя просто идти по ширинам фото по очереди: кадры обрезаны
+// неодинаково, и ширина «прыгает» (на 75° шире, чем на 60°), а на стыке фото скорость меняется
+// рывком. Поэтому ширины сначала выравниваем так, чтобы они только росли от «сбоку» к «к зрителю»
+// (концы остаются точными), и проводим через них гладкую монотонную кривую (кубический Эрмит,
+// Fritsch–Carlson): без изломов и без «горбов».
+function smoothWidthCurve(rawStops) {
+  const n = rawStops.length;
+  const first = rawStops[0];
+  const last = rawStops[n - 1];
+  // 1. по возможности монотонно: PAVA (усреднение нарушающих порядок соседей), концы закреплены
+  const blocks = rawStops.map((v, j) => ({
+    sum: j === 0 || j === n - 1 ? v * 1e6 : Math.min(Math.max(v, first), last),
+    w: j === 0 || j === n - 1 ? 1e6 : 1,
+  }));
+  const merged = [];
+  blocks.forEach((b) => {
+    merged.push({ ...b, cnt: 1 });
+    while (merged.length > 1) {
+      const B = merged[merged.length - 1];
+      const A = merged[merged.length - 2];
+      if (A.sum / A.w <= B.sum / B.w) break;
+      merged.splice(merged.length - 2, 2, { sum: A.sum + B.sum, w: A.w + B.w, cnt: A.cnt + B.cnt });
+    }
+  });
+  const y = [];
+  merged.forEach((b) => {
+    for (let k = 0; k < b.cnt; k += 1) y.push(b.sum / b.w);
+  });
+  y[0] = first;
+  y[n - 1] = last;
+  // 2. наклоны Fritsch–Carlson (шаг по t равен 1)
+  const delta = y.slice(1).map((v, j) => v - y[j]);
+  const m = new Array(n).fill(0);
+  for (let j = 1; j < n - 1; j += 1) {
+    m[j] = delta[j - 1] * delta[j] <= 0 ? 0 : (2 * delta[j - 1] * delta[j]) / (delta[j - 1] + delta[j]);
+  }
+  m[0] = delta[0];
+  m[n - 1] = delta[n - 2];
+  return { y, m };
+}
+
+// Значение кривой в точке t (0 … n−1)
+const evalWidthCurve = ({ y, m }, t) => {
+  const j = Math.min(Math.max(Math.floor(t), 0), y.length - 2);
+  const u = t - j;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (
+    (2 * u3 - 3 * u2 + 1) * y[j] +
+    (u3 - 2 * u2 + u) * m[j] +
+    (-2 * u3 + 3 * u2) * y[j + 1] +
+    (u3 - u2) * m[j + 1]
+  );
+};
+
 // Размеры по ширине блока (width) и пропорциям вещей. Пропорции сняты с ролика-образца:
 // группа занимает ≈ 3/4 перекладины, по краям остаются свободные концы трубы.
 // Возвращает: H — высота вещи; stops[i][j] — ширина слота вещи i в ракурсе j в px
@@ -398,7 +453,8 @@ function computeLayout(rawAspects, width) {
   );
   // Настоящая ширина каждого ракурса (без поправок): размер слоя-картинки на странице
   const natural = rawAspects.map((a) => a.map((v) => v * H));
-  return { H, gap: GAP * H, stops, natural, startX: (width - avgTotal) / 2 };
+  const curves = stops.map((st) => (st.length > 2 ? smoothWidthCurve(st) : null));
+  return { H, gap: GAP * H, stops, curves, natural, startX: (width - avgTotal) / 2 };
 }
 
 /**
@@ -473,9 +529,14 @@ export default function ProductRack({ products = [] }) {
       // Ширина слота идёт по ракурсам: боком — узкая, под 45° — шире, к зрителю — самая широкая
       let w;
       if (n > 1) {
+        const curve = L.curves[i];
         const t = q * (n - 1);
-        const j = Math.min(Math.floor(t), n - 2);
-        w = lerp(stops[j], stops[j + 1], t - j);
+        if (curve) {
+          w = evalWidthCurve(curve, t);
+        } else {
+          const j = Math.min(Math.floor(t), n - 2);
+          w = lerp(stops[j], stops[j + 1], t - j);
+        }
       } else {
         w = lerp(stops[0], stops[1], q);
       }

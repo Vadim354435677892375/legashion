@@ -38,19 +38,20 @@ export function setImageView(rawUrl, view) {
 }
 
 // Ракурсы товара для стойки, от «сбоку» до «к зрителю».
-// Стойка объёмная, только если у товара есть и фото сбоку, и обычное фото. Иначе — запасной
-// вариант с одним фото (обложкой).
+// Стойка объёмная, когда у товара есть хотя бы два разных ракурса: «сбоку» (90°), промежуточные
+// углы и обычное фото (0°) в любом сочетании. Не хватает, например, «сбоку» — вещь будет висеть
+// под самым большим из углов, но всё равно поворачиваться объёмно. Запасной вариант «одна плоская
+// карточка» (из-за него вещь выглядит как плитка) — только когда подходящее фото всего одно.
 export function getRackViews(product) {
   const images = (product.images ?? []).filter(Boolean).map(parseImageView);
   const side = images.find((img) => img.view === RACK_VIEW_SIDE);
   const main = images.find((img) => !img.view);
-  if (side && main) {
-    // промежуточные углы — от большего (ближе к «сбоку») к меньшему
-    const angles = images
-      .filter((img) => img.view && img.view !== RACK_VIEW_SIDE)
-      .sort((x, y) => Number(y.view) - Number(x.view));
-    return [side.url, ...angles.map((img) => img.url), main.url];
-  }
+  // промежуточные углы — от большего (ближе к «сбоку») к меньшему
+  const angles = images
+    .filter((img) => img.view && img.view !== RACK_VIEW_SIDE)
+    .sort((x, y) => Number(y.view) - Number(x.view));
+  const views = [side, ...angles, main].filter(Boolean).map((img) => img.url);
+  if (views.length >= 2) return views;
   const cover = main ?? images[0];
   return cover ? [cover.url] : [];
 }
