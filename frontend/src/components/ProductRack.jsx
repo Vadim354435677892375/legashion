@@ -553,11 +553,19 @@ export default function ProductRack({ products = [] }) {
         card.style.width = `${w.toFixed(2)}px`;
         layers.forEach((layer, j) => {
           if (!layer) return;
-          // Каждый ракурс растягиваем по ширине слота; сам слой остаётся неизменного размера
-          layer.style.transform = `scaleX(${(w / L.natural[i][j]).toFixed(4)})`;
-          // не ровно 0: полностью прозрачный слой браузер не растеризует и «будит» только в
-          // момент показа — это и есть подвисание на первом повороте (0,002 глазу не видно)
-          layer.style.opacity = Math.max(0.002, viewOpacity(t, j, n)).toFixed(3);
+          // Кадров может быть много (десятки): считаем только те, что сейчас видны, и «будим»
+          // (прозрачность чуть выше нуля — браузер заранее растеризует слой, и первый показ
+          // не подвисает) только ближайших соседей. Остальные оставляем невидимыми и нетронутыми.
+          const o = viewOpacity(t, j, n);
+          const next = o > 0.001 ? o : Math.abs(t - j) < 2.5 ? 0.002 : 0;
+          if (next !== layer.__rkOpacity) {
+            layer.__rkOpacity = next;
+            layer.style.opacity = next.toFixed(3);
+          }
+          if (o > 0.001) {
+            // Каждый ракурс растягиваем по ширине слота; сам слой остаётся неизменного размера
+            layer.style.transform = `scaleX(${(w / L.natural[i][j]).toFixed(4)})`;
+          }
         });
         const shadow = shadowEls.current[i];
         if (shadow) shadow.style.opacity = q.toFixed(3);

@@ -4,6 +4,7 @@ import { AVAILABLE_SIZES, DEFAULT_SIZES } from '../../../utils/sizes';
 import {
   RACK_ANGLES,
   RACK_VIEW_SIDE,
+  viewFromFileName,
   parseImageView,
   setImageView,
 } from '../../../utils/rackViews';
@@ -113,9 +114,14 @@ export default function ProductForm({ product, collections, onCancel, onSaved })
     setError(null);
     try {
       // Грузим по одному: POST /api/admin/upload принимает одно поле image.
+      // Порядок по имени файла (01, 02, …), а ракурс — из имени, если там есть «rack-side» / «rack-62».
       const urls = [];
-      for (const file of files) {
-        urls.push(await adminUploadImage(file));
+      const sorted = [...files].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true }),
+      );
+      for (const file of sorted) {
+        const uploaded = await adminUploadImage(file);
+        urls.push(setImageView(uploaded, viewFromFileName(file.name)));
       }
       update({ imageUrls: [...form.imageUrls, ...urls] });
     } catch (err) {

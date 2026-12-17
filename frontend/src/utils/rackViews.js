@@ -15,10 +15,16 @@
 export const RACK_VIEW_SIDE = 'side';
 // «Под 45°» оставлено для совместимости со старыми ссылками (#rack-45)
 export const RACK_VIEW_ANGLE = '45';
-// Углы, которые можно выбрать в админке, от «почти сбоку» до «почти к зрителю» (через 5°)
-export const RACK_ANGLES = [
-  '85', '80', '75', '70', '65', '60', '55', '50', '45', '40', '35', '30', '25', '20', '15', '10', '5',
-];
+// Углы, которые можно выбрать в админке: от 89° («почти сбоку») до 1° («почти к зрителю»)
+export const RACK_ANGLES = Array.from({ length: 89 }, (_, i) => String(89 - i));
+
+// Ракурс из имени файла: «…rack-side…» или «…rack-62…» (так можно загрузить пачку кадров сразу —
+// метки расставятся сами). Возвращает 'side', угол строкой или null.
+export function viewFromFileName(fileName) {
+  const match = /rack-(side|\d{1,2})(?!\d)/i.exec(String(fileName ?? ''));
+  if (!match) return null;
+  return match[1].toLowerCase() === 'side' ? RACK_VIEW_SIDE : String(Number(match[1]));
+}
 
 const TAG_RE = /^#rack-(side|\d{1,2})$/;
 
