@@ -8,7 +8,13 @@ function formatPrice(value) {
 // item: { id, name, image, size, price, qty, maxQty }
 // onQtyChange(id, qty), onRemove(id)
 export default function CartItem({ item, onQtyChange, onRemove }) {
-  const decrease = () => onQtyChange(item.id, item.qty - 1);
+  const decrease = () => {
+  if (item.qty <= 1) {
+    onRemove(item.id);
+  } else {
+    onQtyChange(item.id, item.qty - 1);
+  }
+};
   const increase = () => onQtyChange(item.id, item.qty + 1);
 
   return (
@@ -39,7 +45,6 @@ export default function CartItem({ item, onQtyChange, onRemove }) {
           type="button"
           className="cart-item-qty-btn"
           onClick={decrease}
-          disabled={item.qty <= 1}
           aria-label="Уменьшить количество"
         >
           −
