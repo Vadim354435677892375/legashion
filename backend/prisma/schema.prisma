@@ -34,6 +34,15 @@ model LoginAttempt {
   @@index([email, createdAt])
 }
 
+// Попытки оформления заказа — для лимита по IP (lib/orderLimit.js).
+model OrderAttempt {
+  id        Int      @id @default(autoincrement())
+  ip        String
+  createdAt DateTime @default(now())
+
+  @@index([ip, createdAt])
+}
+
 // Одноразовый код подтверждения входа в админку (2FA по email), выпускается
 // после успешной проверки email+пароля в POST /api/admin/auth/login и
 // проверяется в POST /api/admin/auth/verify-code. Код живёт CODE_TTL_MS
@@ -175,6 +184,7 @@ enum PaymentMethod {
 
 enum OrderStatus {
   NEW
+  PAID
   PROCESSING
   SHIPPED
   COMPLETED
@@ -202,6 +212,7 @@ model Order {
   paymentMethod    PaymentMethod
   status           OrderStatus   @default(NEW)
   totalPrice       Int
+  stockReserved    Boolean       @default(false) // товар списан со склада
   items            OrderItem[]
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt

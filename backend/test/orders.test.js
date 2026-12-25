@@ -1,6 +1,7 @@
 import { describe, it, before, after, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadApp } from './helpers.js';
+import { loadApp, addAdmin } from './helpers.js';
+import { signAdminToken } from '../src/lib/jwt.js';
 
 let ctx;
 before(async () => {
@@ -10,6 +11,7 @@ after(() => ctx.close());
 
 beforeEach(() => {
   ctx.prisma._db.orders = [];
+  ctx.prisma._db.orderAttempts = [];
   const dims = { weightGrams: 500, lengthCm: 30, widthCm: 25, heightCm: 5, sizes: ['S', 'M', 'L', 'XL'] };
   ctx.prisma._db.products = [
     { id: 1, name: 'T-shirt "Eminem"', price: 1800, discountPercent: 0, isActive: true, ...dims },
@@ -105,18 +107,17 @@ describe('POST /api/orders — остатки по размерам', () => {
   const qtyOf = (productId, size) =>
     ctx.prisma._db.stock.find((r) => r.productId === productId && r.size === size).quantity;
 
-  it('после заказа списывает остаток нужного размера', async () => {
+  it('неоплаченный заказ не списывает остаток', async () => {
     const res = await send(baseOrder([{ productId: 1, size: 'M', qty: 3 }]));
     assert.equal(res.status, 201);
-    assert.equal(qtyOf(1, 'M'), 7);
-    assert.equal(qtyOf(1, 'L'), 10, 'другие размеры не трогаем');
+    assert.equal(qtyOf(1, 'M'), 10);
   });
 
   it('можно купить ровно весь остаток', async () => {
     ctx.prisma._db.stock.find((r) => r.productId === 1 && r.size === 'S').quantity = 2;
     const res = await send(baseOrder([{ productId: 1, size: 'S', qty: 2 }]));
     assert.equal(res.status, 201);
-    assert.equal(qtyOf(1, 'S'), 0);
+    assert.equal(qtyOf(1, 'S'), 2);
   });
 
   it('больше остатка → 409 с понятным текстом, заказ не создаётся', async () => {
@@ -241,3 +242,37 @@ describe('POST /api/orders — уведомления', () => {
     );
   });
 });
+
+describe('лимит и списание после оплаты', () => {
+  const items = [{ productId: 1, size: 'M', qty: 3 }];
+
+  it('8-й заказ за 5 минут → 429', async () => {
+    for (let i = 0; i < 7; i++) assert.equal((await send(baseOrder(items))).status, 201);
+    assert.equal((await send(baseOrder(items))).status, 429);
+  });
+
+  it('PAID списывает один раз, CANCELLED возвращает', async () => {
+    await send(baseOrder(items));
+    const { id } = ctx.prisma._db.orders[0];
+    const { token } = addToken();
+    const set = (status) =>
+      fetch(`${ctx.base}/api/admin/orders/${id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status }),
+      });
+    const qty = () => ctx.prisma._db.stock.find((r) => r.productId === 1 && r.size === 'M').quantity;
+
+    assert.equal((await set('PAID')).status, 200);
+    assert.equal(qty(), 7);
+    await set('SHIPPED');
+    assert.equal(qty(), 7);
+    await set('CANCELLED');
+    assert.equal(qty(), 10);
+  });
+});
+
+function addToken() {
+  const { admin } = addAdmin(ctx.prisma);
+  return { token: signAdminToken(admin) };
+}

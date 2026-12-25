@@ -9,6 +9,7 @@ export function createFakePrisma() {
     siteMedia: [],
     tracks: [],
     collections: [],
+    orderAttempts: [],
     stock: [], // строки ProductStock: { productId, size, quantity }
     nextId: 1,
   };
@@ -61,6 +62,17 @@ export function createFakePrisma() {
       },
     },
 
+    $executeRaw: async () => 0,
+
+    orderAttempt: {
+      count: async ({ where }) =>
+        db.orderAttempts.filter((a) => a.ip === where.ip && a.createdAt >= where.createdAt.gte).length,
+      create: async ({ data }) => db.orderAttempts.push({ createdAt: new Date(), ...data }),
+      deleteMany: async ({ where }) => {
+        db.orderAttempts = db.orderAttempts.filter((a) => a.createdAt >= where.createdAt.lt);
+      },
+    },
+
     product: {
       findMany: async ({ where }) => db.products.filter((p) => matchesProduct(p, where)),
       findFirst: async ({ where }) => db.products.find((p) => matchesProduct(p, where)) ?? null,
@@ -79,7 +91,21 @@ export function createFakePrisma() {
         return order;
       },
       findUnique: async ({ where }) =>
-        db.orders.find((o) => o.orderNumber === where.orderNumber) ?? null,
+        structuredClone(
+          db.orders.find((o) =>
+            where.id !== undefined ? o.id === where.id : o.orderNumber === where.orderNumber
+          ) ?? null
+        ),
+      updateMany: async ({ where, data }) => {
+        const rows = db.orders.filter(
+          (o) =>
+            o.id === where.id &&
+            o.status === where.status &&
+            (o.stockReserved ?? false) === (where.stockReserved ?? false)
+        );
+        rows.forEach((o) => Object.assign(o, data));
+        return { count: rows.length };
+      },
     },
 
     // --- раздел «Медиа» ---

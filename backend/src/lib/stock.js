@@ -73,6 +73,22 @@ export async function reserveStock(tx, items) {
   }
 }
 
+/** Проверяет наличие без списания: если не хватает — 409. */
+export async function checkStock(tx, items) {
+  for (const { productId, size, qty, name } of aggregate(items)) {
+    const row = await tx.productStock.findFirst({ where: { productId, size } });
+    const available = row?.quantity ?? 0;
+    if (available >= qty) continue;
+    const label = `«${name}»${size ? ` (${size})` : ''}`;
+    throw new HttpError(
+      409,
+      available > 0
+        ? `${label}: в наличии только ${available} шт. Уменьшите количество в корзине`
+        : `${label}: нет в наличии. Уберите товар из корзины`
+    );
+  }
+}
+
 /** Возвращает остаток на склад (отмена заказа). Для размера, которого в таблице уже нет, ничего не делает. */
 export async function releaseStock(tx, items) {
   for (const { productId, size, qty } of aggregate(items)) {

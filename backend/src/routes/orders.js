@@ -5,7 +5,8 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import { HttpError } from '../middleware/errorHandler.js';
 import { createOrderSchema } from '../schemas/order.js';
 import { priceOrderItems, resolvePromo } from '../lib/orderPricing.js';
-import { reserveStock } from '../lib/stock.js';
+import { checkStock } from '../lib/stock.js';
+import { assertOrderLimit } from '../lib/orderLimit.js';
 import { notifyTelegramNewOrder } from '../lib/telegram.js';
 import { notifyEmailNewOrder } from '../lib/email.js';
 
@@ -25,6 +26,7 @@ ordersRouter.post(
   '/',
   asyncHandler(async (req, res) => {
     const data = createOrderSchema.parse(req.body);
+    await assertOrderLimit(prisma, req.ip || 'unknown');
 
     // Цены и размеры считаем на сервере по актуальному каталогу — данным от клиента не доверяем.
     const { items, subtotal } = await priceOrderItems(data.items);
@@ -37,8 +39,8 @@ ordersRouter.post(
     // Создание заказа и увеличение счётчика использований промокода — одной транзакцией,
     // чтобы при гонке двух заказов с одним кодом usedCount не разъехался с реальным числом заказов.
     const order = await prisma.$transaction(async (tx) => {
-      // Сначала списываем остаток: если не хватает — 409, и заказ не создаётся.
-      await reserveStock(tx, items);
+      // Только проверяем наличие. Списание — после оплаты (routes/admin/orders.js).
+      await checkStock(tx, items);
 
       const created = await tx.order.create({
         data: {

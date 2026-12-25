@@ -7,6 +7,7 @@ import { formatPrice } from '../../../utils/pricing';
 
 const STATUSES = [
   { id: 'NEW', label: 'Новый' },
+  { id: 'PAID', label: 'Оплачен' },
   { id: 'PROCESSING', label: 'В обработке' },
   { id: 'SHIPPED', label: 'Отправлен' },
   { id: 'COMPLETED', label: 'Завершён' },
