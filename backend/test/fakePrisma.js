@@ -3,6 +3,7 @@
 export function createFakePrisma() {
   const db = {
     admins: [],
+    codes: [],
     attempts: [],
     products: [],
     orders: [],
@@ -30,6 +31,7 @@ export function createFakePrisma() {
     }
   };
 
+  let queue = Promise.resolve();
   const fake = {
     _db: db,
 
@@ -38,6 +40,34 @@ export function createFakePrisma() {
       findFirst: async ({ where }) => {
         const wanted = where.email.equals.toLowerCase();
         return db.admins.find((a) => a.email.toLowerCase() === wanted) ?? null;
+      },
+    },
+
+    $executeRaw: async () => 0, // блокировки Postgres: очередь имитирует $transaction
+
+    adminLoginCode: {
+      findFirst: async ({ where }) =>
+        db.codes.find((c) => c.adminId === where.adminId && c.createdAt >= where.createdAt.gte) ?? null,
+      findUnique: async ({ where }) => structuredClone(db.codes.find((c) => c.id === where.id) ?? null),
+      create: async ({ data }) => {
+        const row = { id: String(id()), attempts: 0, createdAt: new Date(), ...data };
+        db.codes.push(row);
+        return row;
+      },
+      updateMany: async ({ where, data }) => {
+        const rows = db.codes.filter((c) => c.id === where.id && c.attempts < where.attempts.lt);
+        rows.forEach((c) => (c.attempts += data.attempts.increment));
+        return { count: rows.length };
+      },
+      delete: async ({ where }) => {
+        db.codes = db.codes.filter((c) => c.id !== where.id);
+      },
+      deleteMany: async ({ where }) => {
+        const before = db.codes.length;
+        db.codes = db.codes.filter((c) =>
+          where.id !== undefined ? c.id !== where.id : c.adminId !== where.adminId
+        );
+        return { count: before - db.codes.length };
       },
     },
 
@@ -187,7 +217,8 @@ export function createFakePrisma() {
     // Два вида вызова: массив уже запущенных операций (достаточно дождаться их всех)
     // и интерактивная транзакция — функция, которой отдаём тот же fake-клиент.
     // Как настоящая транзакция, откатывает остатки и заказы, если функция бросила ошибку.
-    $transaction: async (arg) => {
+    $transaction: (arg) => {
+      const run = async () => {
       if (typeof arg !== 'function') return Promise.all(arg);
       const snapshot = structuredClone({ stock: db.stock, orders: db.orders });
       try {
@@ -197,6 +228,11 @@ export function createFakePrisma() {
         db.orders = snapshot.orders;
         throw err;
       }
+      };
+      // Транзакции по одной — как под общей блокировкой.
+      const result = queue.then(run);
+      queue = result.catch(() => {});
+      return result;
     },
   };
   return fake;

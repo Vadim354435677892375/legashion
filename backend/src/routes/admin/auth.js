@@ -66,13 +66,19 @@ adminAuthRouter.post(
     const { email, password } = loginSchema.parse(req.body);
     const ip = req.ip || 'unknown';
 
-    const since = new Date(Date.now() - WINDOW_MS);
-    const [ipFails, emailFails] = await Promise.all([
-      prisma.loginAttempt.count({ where: { ip, createdAt: { gte: since } } }),
-      prisma.loginAttempt.count({ where: { email, createdAt: { gte: since } } }),
-    ]);
-
-    if (ipFails >= MAX_FAILS_PER_IP || emailFails >= MAX_FAILS_PER_EMAIL) {
+    // Попытку занимаем ДО проверки пароля. Блокировки в БД выстраивают одновременные
+    // запросы в очередь, иначе пачка запросов прошла бы лимит, пока счётчик ещё пуст.
+    const allowed = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ip:${ip}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`email:${email}`}))`;
+      const since = new Date(Date.now() - WINDOW_MS);
+      const ipFails = await tx.loginAttempt.count({ where: { ip, createdAt: { gte: since } } });
+      const emailFails = await tx.loginAttempt.count({ where: { email, createdAt: { gte: since } } });
+      if (ipFails >= MAX_FAILS_PER_IP || emailFails >= MAX_FAILS_PER_EMAIL) return false;
+      await tx.loginAttempt.create({ data: { email, ip } });
+      return true;
+    });
+    if (!allowed) {
       res.setHeader('Retry-After', String(Math.ceil(WINDOW_MS / 1000)));
       throw new HttpError(429, 'Слишком много неудачных попыток входа. Попробуйте через 15 минут');
     }
@@ -85,7 +91,6 @@ adminAuthRouter.post(
     const valid = await bcrypt.compare(password, admin?.passwordHash ?? DUMMY_HASH);
 
     if (!admin || !valid) {
-      await prisma.loginAttempt.create({ data: { email, ip } });
       // Заодно чистим старые записи, чтобы таблица не росла бесконечно.
       await prisma.loginAttempt.deleteMany({
         where: { createdAt: { lt: new Date(Date.now() - KEEP_ATTEMPTS_MS) } },
@@ -160,21 +165,25 @@ adminAuthRouter.post(
       throw new HttpError(400, 'Код истёк. Войдите заново, чтобы получить новый');
     }
 
-    if (record.attempts >= MAX_CODE_ATTEMPTS) {
-      await prisma.adminLoginCode.delete({ where: { id: record.id } }).catch(() => {});
+    // Атомарно занимаем попытку: БД сама не даст превысить лимит одновременными запросами.
+    const { count } = await prisma.adminLoginCode.updateMany({
+      where: { id: record.id, attempts: { lt: MAX_CODE_ATTEMPTS } },
+      data: { attempts: { increment: 1 } },
+    });
+    if (count === 0) {
+      await prisma.adminLoginCode.deleteMany({ where: { id: record.id } });
       throw new HttpError(429, 'Слишком много неверных попыток. Войдите заново, чтобы получить новый код');
     }
 
     if (hashCode(code) !== record.codeHash) {
-      await prisma.adminLoginCode.update({ where: { id: record.id }, data: { attempts: { increment: 1 } } });
       const left = MAX_CODE_ATTEMPTS - record.attempts - 1;
       throw new HttpError(401, `Неверный код. Осталось попыток: ${Math.max(left, 0)}`);
     }
 
     const admin = await prisma.admin.findUnique({ where: { id: record.adminId } });
-    // Код одноразовый — удаляем сразу после успешной проверки, независимо от того,
-    // что будет дальше (даже если ниже вылетит ошибка выпуска токена).
-    await prisma.adminLoginCode.delete({ where: { id: record.id } }).catch(() => {});
+    // Код одноразовый: из двух одновременных запросов удалить его сможет только один.
+    const used = await prisma.adminLoginCode.deleteMany({ where: { id: record.id } });
+    if (used.count === 0) throw new HttpError(400, 'Код не найден или уже использован. Войдите заново');
 
     if (!admin) throw new HttpError(401, 'Учётная запись не найдена');
 

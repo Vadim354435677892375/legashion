@@ -72,7 +72,7 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '100kb' }));
 
 app.get('/api/health', (req, res) =>
   res.json({ ok: true, corsOriginEnv: process.env.CORS_ORIGIN || null })
