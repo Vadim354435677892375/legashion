@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/asyncHandler.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { notifyPaidOrder } from '../../lib/notifyOrder.js';
 import { releaseStock, reserveStock } from '../../lib/stock.js';
 
 export const adminOrdersRouter = Router();
@@ -63,6 +64,10 @@ adminOrdersRouter.patch(
 
       return tx.order.findUnique({ where: { id }, include: { items: true } });
     });
+
+    // Сообщения уходят только после оплаты, когда транзакция уже сохранена.
+    if (shouldReserve && !exists.stockReserved) await notifyPaidOrder(order);
+
     res.json(order);
   })
 );

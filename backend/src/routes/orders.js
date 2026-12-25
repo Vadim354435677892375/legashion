@@ -6,9 +6,6 @@ import { HttpError } from '../middleware/errorHandler.js';
 import { createOrderSchema } from '../schemas/order.js';
 import { priceOrderItems, resolvePromo } from '../lib/orderPricing.js';
 import { checkStock } from '../lib/stock.js';
-import { assertOrderLimit } from '../lib/orderLimit.js';
-import { notifyTelegramNewOrder } from '../lib/telegram.js';
-import { notifyEmailNewOrder } from '../lib/email.js';
 
 export const ordersRouter = Router();
 
@@ -26,7 +23,6 @@ ordersRouter.post(
   '/',
   asyncHandler(async (req, res) => {
     const data = createOrderSchema.parse(req.body);
-    await assertOrderLimit(prisma, req.ip || 'unknown');
 
     // Цены и размеры считаем на сервере по актуальному каталогу — данным от клиента не доверяем.
     const { items, subtotal } = await priceOrderItems(data.items);
@@ -70,25 +66,6 @@ ordersRouter.post(
       }
 
       return created;
-    });
-
-    // Уведомления не должны валить успешный ответ клиенту, если, скажем,
-    // Telegram недоступен — поэтому каналы шлются параллельно и ошибка одного
-    // не влияет ни на второй, ни на ответ. await обязателен: на Vercel функция
-    // «замораживается» сразу после ответа, и неоконченная отправка потерялась бы.
-    // Ошибки не глотаем молча, а пишем в лог — иначе непонятно, почему нет сообщения.
-    const channels = ['telegram', 'email'];
-    const results = await Promise.allSettled([
-      notifyTelegramNewOrder(order),
-      notifyEmailNewOrder(order),
-    ]);
-    results.forEach((result, idx) => {
-      if (result.status === 'rejected') {
-        console.error(
-          `[orders] уведомление (${channels[idx]}) о заказе ${order.orderNumber} не отправлено:`,
-          result.reason?.message ?? result.reason
-        );
-      }
     });
 
     res.status(201).json({

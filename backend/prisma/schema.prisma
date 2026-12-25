@@ -34,15 +34,6 @@ model LoginAttempt {
   @@index([email, createdAt])
 }
 
-// Попытки оформления заказа — для лимита по IP (lib/orderLimit.js).
-model OrderAttempt {
-  id        Int      @id @default(autoincrement())
-  ip        String
-  createdAt DateTime @default(now())
-
-  @@index([ip, createdAt])
-}
-
 // Одноразовый код подтверждения входа в админку (2FA по email), выпускается
 // после успешной проверки email+пароля в POST /api/admin/auth/login и
 // проверяется в POST /api/admin/auth/verify-code. Код живёт CODE_TTL_MS

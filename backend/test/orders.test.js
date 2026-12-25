@@ -11,7 +11,6 @@ after(() => ctx.close());
 
 beforeEach(() => {
   ctx.prisma._db.orders = [];
-  ctx.prisma._db.orderAttempts = [];
   const dims = { weightGrams: 500, lengthCm: 30, widthCm: 25, heightCm: 5, sizes: ['S', 'M', 'L', 'XL'] };
   ctx.prisma._db.products = [
     { id: 1, name: 'T-shirt "Eminem"', price: 1800, discountPercent: 0, isActive: true, ...dims },
@@ -199,7 +198,7 @@ describe('POST /api/orders — email покупателя', () => {
   });
 });
 
-describe('POST /api/orders — уведомления', () => {
+describe('уведомления только после оплаты', () => {
   const realFetch = globalThis.fetch;
   const isTelegram = (url) => String(url).startsWith('https://api.telegram.org');
 
@@ -213,28 +212,31 @@ describe('POST /api/orders — уведомления', () => {
     mock.restoreAll();
   });
 
-  it('после создания заказа шлёт сообщение в Telegram с номером заказа', async () => {
+  it('после оплаты шлёт сообщение в Telegram с номером заказа', async () => {
     const fetchMock = mock.method(globalThis, 'fetch', (url, opts) =>
       isTelegram(url) ? Promise.resolve(new Response('{"ok":true}')) : realFetch(url, opts)
     );
 
     const res = await send(baseOrder([{ productId: 1, size: 'M', qty: 1 }]));
     const { orderNumber } = await res.json();
+    assert.equal(fetchMock.mock.calls.filter((c) => isTelegram(c.arguments[0])).length, 0);
+    await pay();
 
     const tgCalls = fetchMock.mock.calls.filter((c) => isTelegram(c.arguments[0]));
     assert.equal(tgCalls.length, 1);
     assert.match(JSON.parse(tgCalls[0].arguments[1].body).text, new RegExp(orderNumber));
   });
 
-  it('сбой Telegram не ломает оформление заказа и попадает в лог', async () => {
+  it('сбой Telegram не ломает смену статуса и попадает в лог', async () => {
     mock.method(globalThis, 'fetch', (url, opts) =>
       isTelegram(url) ? Promise.reject(new Error('network down')) : realFetch(url, opts)
     );
     const errorLog = mock.method(console, 'error', () => {});
 
-    const res = await send(baseOrder([{ productId: 1, size: 'M', qty: 1 }]));
+    await send(baseOrder([{ productId: 1, size: 'M', qty: 1 }]));
+    const res = await pay();
 
-    assert.equal(res.status, 201);
+    assert.equal(res.status, 200);
     assert.equal(ctx.prisma._db.orders.length, 1);
     assert.ok(
       errorLog.mock.calls.some((c) => String(c.arguments[0]).includes('telegram')),
@@ -243,13 +245,8 @@ describe('POST /api/orders — уведомления', () => {
   });
 });
 
-describe('лимит и списание после оплаты', () => {
+describe('списание после оплаты', () => {
   const items = [{ productId: 1, size: 'M', qty: 3 }];
-
-  it('8-й заказ за 5 минут → 429', async () => {
-    for (let i = 0; i < 7; i++) assert.equal((await send(baseOrder(items))).status, 201);
-    assert.equal((await send(baseOrder(items))).status, 429);
-  });
 
   it('PAID списывает один раз, CANCELLED возвращает', async () => {
     await send(baseOrder(items));
@@ -271,6 +268,14 @@ describe('лимит и списание после оплаты', () => {
     assert.equal(qty(), 10);
   });
 });
+
+function pay() {
+  return fetch(`${ctx.base}/api/admin/orders/${ctx.prisma._db.orders[0].id}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${addToken().token}` },
+    body: JSON.stringify({ status: 'PAID' }),
+  });
+}
 
 function addToken() {
   const { admin } = addAdmin(ctx.prisma);

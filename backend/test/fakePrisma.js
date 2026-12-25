@@ -9,7 +9,6 @@ export function createFakePrisma() {
     siteMedia: [],
     tracks: [],
     collections: [],
-    orderAttempts: [],
     stock: [], // строки ProductStock: { productId, size, quantity }
     nextId: 1,
   };
@@ -59,17 +58,6 @@ export function createFakePrisma() {
           if (where.createdAt?.lt) return !(a.createdAt < where.createdAt.lt);
           return true;
         });
-      },
-    },
-
-    $executeRaw: async () => 0,
-
-    orderAttempt: {
-      count: async ({ where }) =>
-        db.orderAttempts.filter((a) => a.ip === where.ip && a.createdAt >= where.createdAt.gte).length,
-      create: async ({ data }) => db.orderAttempts.push({ createdAt: new Date(), ...data }),
-      deleteMany: async ({ where }) => {
-        db.orderAttempts = db.orderAttempts.filter((a) => a.createdAt >= where.createdAt.lt);
       },
     },
 
