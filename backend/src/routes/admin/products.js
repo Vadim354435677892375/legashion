@@ -4,7 +4,6 @@ import { asyncHandler } from '../../middleware/asyncHandler.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 import { upsertProductSchema } from '../../schemas/product.js';
 import { buildStockRows, serializeStock } from '../../lib/stock.js';
-import { buildSizeChartRows, serializeSizeChart } from '../../lib/sizeChart.js';
 
 export const adminProductsRouter = Router();
 
@@ -12,7 +11,6 @@ const productInclude = {
   images: { orderBy: { position: 'asc' } },
   collections: { include: { collection: true } },
   stock: true,
-  sizeChart: true,
 };
 
 function serializeProduct(product) {
@@ -29,7 +27,6 @@ function serializeProduct(product) {
     widthCm: product.widthCm,
     heightCm: product.heightCm,
     ...serializeStock(product),
-    sizeChart: serializeSizeChart(product),
     images: product.images.map((img) => ({ id: img.id, url: img.url })),
     collectionSlugs: product.collections.map((pc) => pc.collection.slug),
     createdAt: product.createdAt,
@@ -65,7 +62,7 @@ adminProductsRouter.get(
 async function syncCollectionsAndImages(
   tx,
   productId,
-  { collectionSlugs, imageUrls, sizes, stock, quantity, sizeChart }
+  { collectionSlugs, imageUrls, sizes, stock, quantity }
 ) {
   const collections = await Promise.all(
     collectionSlugs.map((slug) =>
@@ -89,15 +86,6 @@ async function syncCollectionsAndImages(
   await tx.productStock.createMany({
     data: buildStockRows(sizes, stock, quantity).map((row) => ({ productId, ...row })),
   });
-
-  // Таблица размеров для подбора: пересоздаём по введённым диапазонам (только для размеров товара).
-  await tx.productSizeChart.deleteMany({ where: { productId } });
-  const chartRows = buildSizeChartRows(sizes, sizeChart);
-  if (chartRows.length > 0) {
-    await tx.productSizeChart.createMany({
-      data: chartRows.map((row) => ({ productId, ...row })),
-    });
-  }
 
   await tx.productImage.deleteMany({ where: { productId } });
   if (imageUrls.length > 0) {

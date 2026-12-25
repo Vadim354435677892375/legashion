@@ -322,13 +322,6 @@
   background: #e4e4e7;
 }
 
-.admin-image-view {
-  flex: none;
-  max-width: 150px;
-  padding: 4px 6px;
-  font-size: 12px;
-}
-
 .admin-image-url {
   flex: 1;
   font-size: 12px;
@@ -715,19 +708,4 @@
 
 .admin-fieldset .admin-media-grid + .admin-muted {
   margin-top: 12px;
-}
-
-/* --- Таблица размеров товара (подбор по росту и весу) --- */
-
-.admin-chart-wrap {
-  overflow-x: auto;
-}
-
-.admin-chart td,
-.admin-chart th {
-  white-space: nowrap;
-}
-
-.admin-chart input {
-  width: 90px;
 }

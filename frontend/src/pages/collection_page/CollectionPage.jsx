@@ -6,7 +6,6 @@ import { useCollection } from '../../hooks/useCollection';
 import { useProducts } from '../../hooks/useProducts';
 import { useSiteMedia } from '../../hooks/useSiteMedia';
 import ProductCard from '../../components/ProductCard';
-import ProductRack from '../../components/ProductRack';
 
 // Страница отдельной коллекции (открывается по клику на карточку в блоке
 // «Категории» на главной). Archive вынесен в свою собственную страницу
@@ -79,8 +78,6 @@ export default function CollectionPage() {
       <MarqueeBar text={marquee} />
 
       {error && <p className="collection-error">Не удалось загрузить товары</p>}
-
-      {!loading && !error && <ProductRack products={products} />}
 
       {!loading && !error && (
         <div className="collection-grid">
